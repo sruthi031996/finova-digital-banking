@@ -11,6 +11,27 @@ jobs:
     defaults:
       run:
         working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: finova
+          POSTGRES_USER: finova
+          POSTGRES_PASSWORD: finova
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U finova"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/finova
+      SPRING_DATASOURCE_USERNAME: finova
+      SPRING_DATASOURCE_PASSWORD: finova
+
     steps:
       - uses: actions/checkout@v4
 
