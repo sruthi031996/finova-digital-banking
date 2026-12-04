@@ -4,9 +4,16 @@ import com.finova.banking.account.entity.Account;
 import com.finova.banking.account.entity.AccountStatus;
 import com.finova.banking.account.entity.AccountType;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
@@ -42,4 +49,23 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
             Pageable pageable);
 
     long countByCustomer_Id(UUID customerId);
+
+    // Pessimistic locking for financial operations
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT a
+            FROM Account a
+            WHERE a.id = :accountId
+            """)
+    Optional<Account> findByIdForUpdate(
+            @Param("accountId") UUID accountId);
+
+    @Query("""
+            SELECT a.customer.id
+            FROM Account a
+            WHERE a.id = :accountId
+            """)
+    Optional<UUID> findCustomerIdByAccountId(
+            @Param("accountId") UUID accountId);
 }

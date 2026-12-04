@@ -56,7 +56,10 @@ public class AccountServiceImpl implements AccountService {
     public AccountResponse createAccount(
             CreateAccountRequest request) {
 
-        Customer customer = findCustomerOrThrow(request.customerId());
+        Customer customer = customerRepository.findByIdForShare(
+                request.customerId()).orElseThrow(
+                        () -> new ResourceNotFoundException(
+                                "Customer not found"));
 
         validateCustomerEligibility(customer);
 

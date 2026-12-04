@@ -4,9 +4,9 @@
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-green)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue)
 ![Docker](https://img.shields.io/badge/Docker-Enabled-blue)
-![Line Coverage](https://img.shields.io/badge/Line%20Coverage-99%25-brightgreen)
-![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-94.9%25-brightgreen)
-![Tests](https://img.shields.io/badge/Tests-335%20Passed-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-637%20Passed-brightgreen)
+![Line Coverage](https://img.shields.io/badge/Line%20Coverage-98.93%25-brightgreen)
+![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-95.10%25-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Status](https://img.shields.io/badge/Status-Active%20Development-yellow)
 
@@ -84,6 +84,50 @@ Finova follows a modular monolith architecture with clear separation of concerns
 - Database-level financial integrity constraints
 - Concurrent account number generation testing
 - Comprehensive unit and integration testing
+
+### Transaction Management
+
+- Deposit and withdrawal operations
+- Atomic fund transfers between accounts
+- Unique transaction reference generation
+- Transaction ledger with before and after balances
+- Idempotent financial API requests
+- PostgreSQL pessimistic locking
+- Concurrent transaction processing
+- Insufficient funds and overdraft prevention
+- Transaction history with pagination, sorting and filtering
+- Historical financial statements
+- Opening and closing balance reconciliation
+- Database commit failure and atomic rollback testing
+- Comprehensive unit, controller and integration testing
+
+### Automated Testing and Quality
+
+- JUnit 5
+- Mockito
+- Spring MockMvc
+- PostgreSQL Testcontainers
+- Jakarta Bean Validation
+- AssertJ
+- JaCoCo code coverage
+- Multithreaded concurrency testing
+- Database fault injection and rollback validation
+
+### Backend Code Coverage
+
+| Metric               | Coverage |
+| -------------------- | -------- |
+| Line Coverage        | 98.93%   |
+| Branch Coverage      | 95.10%   |
+| Instruction Coverage | 98.77%   |
+| Method Coverage      | 98.31%   |
+| Class Coverage       | 100%     |
+
+### API Documentation
+
+- [Customer Management API](docs/api/customer-api.md)
+- [Account Management API](docs/api/account-api.md)
+- [Transaction Management API](docs/api/transaction-api.md)
 
 ---
 

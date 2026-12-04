@@ -158,7 +158,7 @@ class AccountServiceImplTest {
                 CUSTOMER_ID,
                 accountType);
 
-        when(customerRepository.findById(CUSTOMER_ID))
+        when(customerRepository.findByIdForShare(CUSTOMER_ID))
                 .thenReturn(Optional.of(customer));
 
         when(accountNumberGenerator.generateAccountNumber())
@@ -203,7 +203,7 @@ class AccountServiceImplTest {
         assertThat(response.version())
                 .isEqualTo(0L);
 
-        verify(customerRepository).findById(CUSTOMER_ID);
+        verify(customerRepository).findByIdForShare(CUSTOMER_ID);
 
         verify(accountNumberGenerator)
                 .generateAccountNumber();
@@ -216,7 +216,7 @@ class AccountServiceImplTest {
     @DisplayName("Should reject account creation for unknown customer")
     void shouldRejectUnknownCustomer() {
 
-        when(customerRepository.findById(CUSTOMER_ID))
+        when(customerRepository.findByIdForShare(CUSTOMER_ID))
                 .thenReturn(Optional.empty());
 
         CreateAccountRequest request = new CreateAccountRequest(
@@ -241,7 +241,7 @@ class AccountServiceImplTest {
 
         Customer customer = createCustomer(status);
 
-        when(customerRepository.findById(CUSTOMER_ID))
+        when(customerRepository.findByIdForShare(CUSTOMER_ID))
                 .thenReturn(Optional.of(customer));
 
         CreateAccountRequest request = new CreateAccountRequest(
@@ -263,7 +263,7 @@ class AccountServiceImplTest {
     @DisplayName("Should not save account when number generation fails")
     void shouldNotSaveAccountWhenGenerationFails() {
 
-        when(customerRepository.findById(CUSTOMER_ID))
+        when(customerRepository.findByIdForShare(CUSTOMER_ID))
                 .thenReturn(Optional.of(
                         createCustomer(CustomerStatus.ACTIVE)));
 
@@ -428,8 +428,7 @@ class AccountServiceImplTest {
         Account account = createExistingAccount();
 
         when(customerRepository.findById(CUSTOMER_ID))
-                .thenReturn(Optional.of(
-                        account.getCustomer()));
+                .thenReturn(Optional.of(account.getCustomer()));
 
         when(accountRepository.findByCustomer_Id(
                 CUSTOMER_ID,
