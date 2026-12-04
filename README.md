@@ -4,8 +4,9 @@
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-green)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue)
 ![Docker](https://img.shields.io/badge/Docker-Enabled-blue)
-![Line Coverage](https://img.shields.io/badge/Line%20Coverage-98.2%25-brightgreen)
-![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-93%25-brightgreen)
+![Line Coverage](https://img.shields.io/badge/Line%20Coverage-99%25-brightgreen)
+![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-94.9%25-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-335%20Passed-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Status](https://img.shields.io/badge/Status-Active%20Development-yellow)
 
