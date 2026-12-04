@@ -71,6 +71,19 @@ Finova follows a modular monolith architecture with clear separation of concerns
 - Automated CI/CD pipelines
 - AWS cloud deployment
 
+### Account Management
+
+- Checking and savings account creation
+- Automatic 12-digit account number generation
+- Customer-to-account relationships
+- Account retrieval and balance inquiries
+- Pagination, sorting and filtering
+- Account freezing, reactivation and closure
+- Optimistic locking for status updates
+- Database-level financial integrity constraints
+- Concurrent account number generation testing
+- Comprehensive unit and integration testing
+
 ---
 
 ## Technology Stack
@@ -235,7 +248,9 @@ erDiagram
 
 Detailed documentation:
 
-[Customer Management API Documentation](docs/api/customer-api.md)
+- [Customer Management API Documentation](docs/api/customer-api.md)
+
+- [Account Management API](docs/api/account-api.md)
 
 ---
 
@@ -637,8 +652,8 @@ Docker Compose provides a reproducible local PostgreSQL environment, while Testc
 - [x] Customer Management
 - [x] Customer lifecycle management
 - [x] Customer automated testing
-- [ ] Bank Account Management
-- [ ] Account number generation
+- [x] Bank Account Management
+- [x] Account number generation
 - [ ] Deposits and withdrawals
 - [ ] Atomic fund transfers
 - [ ] Transaction history
