@@ -678,6 +678,54 @@ Docker Compose provides a reproducible local PostgreSQL environment, while Testc
 
 ---
 
+## Authentication & Security
+
+- JWT-based stateless authentication with HS256 signing.
+- BCrypt password hashing.
+- Role-based access control (CUSTOMER, BANKER, ADMIN).
+- Resource-level authorization and customer data isolation.
+- Refresh token rotation, reuse detection and session revocation.
+- Password change with refresh token invalidation.
+- User-scoped transaction idempotency.
+- Database-level locking for financial transactions and authentication operations.
+- Centralized authentication and authorization error handling.
+
+## Automated Testing & Quality
+
+| Metric                | Result |
+| --------------------- | -----: |
+| Total automated tests |    874 |
+| Passed                |    874 |
+| Failed                |      0 |
+| Instruction coverage  | 95.68% |
+| Line coverage         | 95.96% |
+| Branch coverage       | 79.56% |
+| Method coverage       | 95.21% |
+| Class coverage        | 98.81% |
+
+### Testing Strategy
+
+- Unit testing using JUnit 5 and Mockito.
+- REST API testing using Spring MockMvc.
+- Database integration testing using PostgreSQL Testcontainers.
+- End-to-end JWT authentication and authorization testing.
+- Transaction concurrency and atomicity testing.
+- Idempotency and duplicate transaction prevention testing.
+- Code coverage reporting using JaCoCo.
+
+### Run Backend Tests
+
+```bash
+cd backend
+./mvnw clean verify
+```
+
+Coverage report: `backend/target/site/jacoco/index.html`
+
+### Known Limitations
+
+Finova is an educational banking simulation using synthetic data and simulated funds. It is not intended for real financial transactions. Additional authorization branch coverage and concurrent authentication testing are planned improvements.
+
 ## Development Roadmap
 
 ### Phase 1 — Project Foundation

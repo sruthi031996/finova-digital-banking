@@ -1,4 +1,3 @@
-
 package com.finova.banking.customer.integration;
 
 import com.finova.banking.customer.entity.Customer;
@@ -6,6 +5,12 @@ import com.finova.banking.customer.entity.CustomerStatus;
 import com.finova.banking.customer.repository.CustomerRepository;
 
 import com.jayway.jsonpath.JsonPath;
+import com.finova.banking.security.entity.User;
+import com.finova.banking.security.entity.Role;
+import com.finova.banking.security.entity.RoleName;
+import com.finova.banking.security.principal.FinovaUserPrincipal;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +33,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.hamcrest.Matchers.hasSize;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -49,6 +55,21 @@ class CustomerIntegrationTest {
     private CustomerRepository customerRepository;
 
     private static final String BASE_URL = "/api/v1/customers";
+
+    private RequestPostProcessor banker() {
+        Role role = new Role();
+        role.setName(RoleName.BANKER);
+        User user = new User();
+        user.setId(UUID.randomUUID());
+        user.setEmail("banker@example.com");
+        user.setPasswordHash("test-password-hash");
+        user.setEnabled(true);
+        user.setAccountNonLocked(true);
+        user.addRole(role);
+        FinovaUserPrincipal principal = new FinovaUserPrincipal(user);
+        return authentication(new UsernamePasswordAuthenticationToken(
+                principal, null, principal.getAuthorities()));
+    }
 
     @BeforeEach
     void setUp() {
@@ -108,7 +129,7 @@ class CustomerIntegrationTest {
             String lastName,
             String email) throws Exception {
 
-        MvcResult result = mockMvc.perform(post(BASE_URL)
+        MvcResult result = mockMvc.perform(post(BASE_URL).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(createRequest(
                         firstName, lastName, email)))
@@ -159,7 +180,7 @@ class CustomerIntegrationTest {
         UUID id = createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(get(BASE_URL + "/{id}", id))
+        mockMvc.perform(get(BASE_URL + "/{id}", id).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.id")
@@ -176,7 +197,7 @@ class CustomerIntegrationTest {
         createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(post(BASE_URL)
+        mockMvc.perform(post(BASE_URL).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(createRequest(
                         "Jordan",
@@ -196,7 +217,7 @@ class CustomerIntegrationTest {
         createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(post(BASE_URL)
+        mockMvc.perform(post(BASE_URL).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(createRequest(
                         "Jordan",
@@ -218,7 +239,7 @@ class CustomerIntegrationTest {
                         "1995-05-15",
                         LocalDate.now().minusYears(17).toString());
 
-        mockMvc.perform(post(BASE_URL)
+        mockMvc.perform(post(BASE_URL).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request))
                 .andExpect(status().isBadRequest())
@@ -255,7 +276,7 @@ class CustomerIntegrationTest {
         UUID id = createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(put(BASE_URL + "/{id}", id)
+        mockMvc.perform(put(BASE_URL + "/{id}", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(updateRequest(
                         "updated@example.com", 0)))
@@ -283,13 +304,13 @@ class CustomerIntegrationTest {
         UUID id = createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(put(BASE_URL + "/{id}", id)
+        mockMvc.perform(put(BASE_URL + "/{id}", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(updateRequest(
                         "updated@example.com", 0)))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(put(BASE_URL + "/{id}", id)
+        mockMvc.perform(put(BASE_URL + "/{id}", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(updateRequest(
                         "stale@example.com", 0)))
@@ -316,7 +337,7 @@ class CustomerIntegrationTest {
         UUID id = createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(patch(BASE_URL + "/{id}/status", id)
+        mockMvc.perform(patch(BASE_URL + "/{id}/status", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("SUSPENDED", 0)))
                 .andExpect(status().isOk())
@@ -339,12 +360,12 @@ class CustomerIntegrationTest {
         UUID id = createCustomer(
                 "Alex", "Morgan", "alex@example.com");
 
-        mockMvc.perform(patch(BASE_URL + "/{id}/status", id)
+        mockMvc.perform(patch(BASE_URL + "/{id}/status", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("INACTIVE", 0)))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(patch(BASE_URL + "/{id}/status", id)
+        mockMvc.perform(patch(BASE_URL + "/{id}/status", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("SUSPENDED", 1)))
                 .andExpect(status().isBadRequest())
@@ -371,7 +392,7 @@ class CustomerIntegrationTest {
         createCustomer("Jordan", "Smith", "jordan@example.com");
         createCustomer("Taylor", "Brown", "taylor@example.com");
 
-        mockMvc.perform(get(BASE_URL)
+        mockMvc.perform(get(BASE_URL).with(banker())
                 .param("page", "0")
                 .param("size", "2")
                 .param("sortBy", "firstName")
@@ -386,7 +407,7 @@ class CustomerIntegrationTest {
                         .value("Jordan"))
                 .andExpect(jsonPath("$.data.last").value(false));
 
-        mockMvc.perform(get(BASE_URL)
+        mockMvc.perform(get(BASE_URL).with(banker())
                 .param("page", "1")
                 .param("size", "2")
                 .param("sortBy", "firstName")
@@ -406,7 +427,7 @@ class CustomerIntegrationTest {
         createCustomer("Jordan", "Smith", "jordan@example.com");
         createCustomer("Taylor", "Morgan", "taylor@example.com");
 
-        mockMvc.perform(get(BASE_URL + "/search")
+        mockMvc.perform(get(BASE_URL + "/search").with(banker())
                 .param("lastName", "MOR"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content", hasSize(2)))
@@ -428,19 +449,19 @@ class CustomerIntegrationTest {
                 "Jordan", "Smith", "jordan@example.com");
 
         mockMvc.perform(patch(
-                BASE_URL + "/{id}/status", suspendedId)
+                BASE_URL + "/{id}/status", suspendedId).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("SUSPENDED", 0)))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get(BASE_URL + "/filter")
+        mockMvc.perform(get(BASE_URL + "/filter").with(banker())
                 .param("status", "ACTIVE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content", hasSize(1)))
                 .andExpect(jsonPath("$.data.content[0].email")
                         .value("alex@example.com"));
 
-        mockMvc.perform(get(BASE_URL + "/filter")
+        mockMvc.perform(get(BASE_URL + "/filter").with(banker())
                 .param("status", "SUSPENDED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content", hasSize(1)))
@@ -453,7 +474,7 @@ class CustomerIntegrationTest {
     void shouldReturnNotFound() throws Exception {
 
         mockMvc.perform(get(
-                BASE_URL + "/{id}", UUID.randomUUID()))
+                BASE_URL + "/{id}", UUID.randomUUID()).with(banker()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.errorCode")
                         .value("RESOURCE_NOT_FOUND"));
@@ -474,14 +495,14 @@ class CustomerIntegrationTest {
 
         // 2. Retrieve customer
 
-        mockMvc.perform(get(BASE_URL + "/{id}", id))
+        mockMvc.perform(get(BASE_URL + "/{id}", id).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.data.version").value(0));
 
         // 3. Update customer profile
 
-        mockMvc.perform(put(BASE_URL + "/{id}", id)
+        mockMvc.perform(put(BASE_URL + "/{id}", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(updateRequest(
                         "updated@example.com", 0)))
@@ -490,7 +511,7 @@ class CustomerIntegrationTest {
 
         // 4. Suspend customer
 
-        mockMvc.perform(patch(BASE_URL + "/{id}/status", id)
+        mockMvc.perform(patch(BASE_URL + "/{id}/status", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("SUSPENDED", 1)))
                 .andExpect(status().isOk())
@@ -498,7 +519,7 @@ class CustomerIntegrationTest {
 
         // 5. Reactivate customer
 
-        mockMvc.perform(patch(BASE_URL + "/{id}/status", id)
+        mockMvc.perform(patch(BASE_URL + "/{id}/status", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("ACTIVE", 2)))
                 .andExpect(status().isOk())
@@ -506,7 +527,7 @@ class CustomerIntegrationTest {
 
         // 6. Deactivate customer
 
-        mockMvc.perform(patch(BASE_URL + "/{id}/status", id)
+        mockMvc.perform(patch(BASE_URL + "/{id}/status", id).with(banker())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(statusRequest("INACTIVE", 3)))
                 .andExpect(status().isOk())
@@ -514,7 +535,7 @@ class CustomerIntegrationTest {
 
         // 7. Verify final API response
 
-        mockMvc.perform(get(BASE_URL + "/{id}", id))
+        mockMvc.perform(get(BASE_URL + "/{id}", id).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status")
                         .value("INACTIVE"))

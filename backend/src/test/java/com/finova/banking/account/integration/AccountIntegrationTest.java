@@ -10,6 +10,12 @@ import com.finova.banking.customer.entity.CustomerStatus;
 import com.finova.banking.customer.repository.CustomerRepository;
 
 import com.jayway.jsonpath.JsonPath;
+import com.finova.banking.security.entity.User;
+import com.finova.banking.security.entity.Role;
+import com.finova.banking.security.entity.RoleName;
+import com.finova.banking.security.principal.FinovaUserPrincipal;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +39,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -58,6 +65,21 @@ class AccountIntegrationTest {
     private static final String ACCOUNT_URL = "/api/v1/accounts";
 
     private static final String CUSTOMER_URL = "/api/v1/customers";
+
+    private RequestPostProcessor banker() {
+        Role role = new Role();
+        role.setName(RoleName.BANKER);
+        User user = new User();
+        user.setId(UUID.randomUUID());
+        user.setEmail("banker@example.com");
+        user.setPasswordHash("test-password-hash");
+        user.setEnabled(true);
+        user.setAccountNonLocked(true);
+        user.addRole(role);
+        FinovaUserPrincipal principal = new FinovaUserPrincipal(user);
+        return authentication(new UsernamePasswordAuthenticationToken(
+                principal, null, principal.getAuthorities()));
+    }
 
     @BeforeEach
     void setUp() {
@@ -86,7 +108,7 @@ class AccountIntegrationTest {
                 """.formatted(email);
 
         String response = mockMvc.perform(
-                post(CUSTOMER_URL)
+                post(CUSTOMER_URL).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(request))
                 .andExpect(status().isCreated())
@@ -116,7 +138,7 @@ class AccountIntegrationTest {
             AccountType accountType) throws Exception {
 
         String response = mockMvc.perform(
-                post(ACCOUNT_URL)
+                post(ACCOUNT_URL).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 accountRequest(
@@ -158,7 +180,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 patch(
                         ACCOUNT_URL + "/{id}/status",
-                        accountId)
+                        accountId).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 statusRequest(
@@ -246,7 +268,7 @@ class AccountIntegrationTest {
             throws Exception {
 
         mockMvc.perform(
-                post(ACCOUNT_URL)
+                post(ACCOUNT_URL).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 accountRequest(
@@ -276,7 +298,7 @@ class AccountIntegrationTest {
         customerRepository.saveAndFlush(customer);
 
         mockMvc.perform(
-                post(ACCOUNT_URL)
+                post(ACCOUNT_URL).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 accountRequest(
@@ -305,7 +327,7 @@ class AccountIntegrationTest {
                 AccountType.CHECKING);
 
         mockMvc.perform(
-                get(ACCOUNT_URL + "/{id}", accountId))
+                get(ACCOUNT_URL + "/{id}", accountId).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id")
                         .value(accountId.toString()))
@@ -331,7 +353,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 get(
                         ACCOUNT_URL + "/number/{accountNumber}",
-                        accountNumber))
+                        accountNumber).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id")
                         .value(accountId.toString()))
@@ -347,7 +369,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 get(
                         ACCOUNT_URL + "/{id}",
-                        UUID.randomUUID()))
+                        UUID.randomUUID()).with(banker()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.errorCode")
                         .value("RESOURCE_NOT_FOUND"));
@@ -377,7 +399,7 @@ class AccountIntegrationTest {
                 AccountType.CHECKING);
 
         mockMvc.perform(
-                get(ACCOUNT_URL)
+                get(ACCOUNT_URL).with(banker())
                         .param("page", "0")
                         .param("size", "2")
                         .param("sortBy", "accountNumber")
@@ -420,7 +442,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 get(
                         ACCOUNT_URL + "/customer/{customerId}",
-                        firstCustomerId))
+                        firstCustomerId).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements")
                         .value(2))
@@ -455,7 +477,7 @@ class AccountIntegrationTest {
                 0L);
 
         mockMvc.perform(
-                get(ACCOUNT_URL + "/filter")
+                get(ACCOUNT_URL + "/filter").with(banker())
                         .param("status", "ACTIVE")
                         .param("accountType", "SAVINGS"))
                 .andExpect(status().isOk())
@@ -487,7 +509,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 get(
                         ACCOUNT_URL + "/{id}/balance",
-                        accountId))
+                        accountId).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accountId")
                         .value(accountId.toString()))
@@ -517,7 +539,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 get(
                         ACCOUNT_URL + "/{id}/balance",
-                        accountId))
+                        accountId).with(banker()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.balance")
                         .value(1500.50));
@@ -574,7 +596,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 patch(
                         ACCOUNT_URL + "/{id}/status",
-                        accountId)
+                        accountId).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 statusRequest(
@@ -615,7 +637,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 patch(
                         ACCOUNT_URL + "/{id}/status",
-                        accountId)
+                        accountId).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 statusRequest(
@@ -656,7 +678,7 @@ class AccountIntegrationTest {
         mockMvc.perform(
                 patch(
                         ACCOUNT_URL + "/{id}/status",
-                        accountId)
+                        accountId).with(banker())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(
                                 statusRequest(

@@ -27,6 +27,8 @@ import org.springframework.data.domain.PageRequest;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import com.finova.banking.security.entity.User;
+import com.finova.banking.security.repository.UserRepository;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -41,548 +43,839 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 class TransactionRepositoryTest {
 
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
-
-    @Autowired
-    private TransactionRepository transactionRepository;
-
-    @Autowired
-    private AccountRepository accountRepository;
-
-    @Autowired
-    private CustomerRepository customerRepository;
-
-    @PersistenceContext
-    private EntityManager entityManager;
-
-    private Account sourceAccount;
-    private Account destinationAccount;
-
-    private static final String REQUEST_HASH = "a".repeat(64);
-
-    @BeforeEach
-    void setUp() {
-
-        Customer customer = new Customer();
-
-        customer.setFirstName("Alex");
-        customer.setLastName("Morgan");
-        customer.setEmail("alex@example.com");
-        customer.setPhoneNumber("+15550101234");
-        customer.setDateOfBirth(
-                LocalDate.of(1995, 5, 15));
-
-        customer = customerRepository.saveAndFlush(customer);
-
-        sourceAccount = createAccount(
-                customer,
-                "100000000001",
-                AccountType.CHECKING);
-
-        destinationAccount = createAccount(
-                customer,
-                "100000000002",
-                AccountType.SAVINGS);
-    }
-
-    // ==========================================
-    // Transaction Persistence
-    // ==========================================
-
-    @Test
-    void shouldSaveDepositTransaction() {
-
-        Transaction transaction = createDeposit("TXN100000000001");
-
-        Transaction saved = transactionRepository.saveAndFlush(transaction);
-
-        entityManager.clear();
-
-        Transaction retrieved = transactionRepository
-                .findById(saved.getId())
-                .orElseThrow();
-
-        assertThat(retrieved.getId()).isNotNull();
-
-        assertThat(retrieved.getReferenceNumber())
-                .isEqualTo("TXN100000000001");
-
-        assertThat(retrieved.getTransactionType())
-                .isEqualTo(TransactionType.DEPOSIT);
-
-        assertThat(retrieved.getSourceAccount())
-                .isNull();
-
-        assertThat(retrieved.getDestinationAccount().getId())
-                .isEqualTo(destinationAccount.getId());
-
-        assertThat(retrieved.getAmount())
-                .isEqualByComparingTo("250.00");
-
-        assertThat(retrieved.getCurrency())
-                .isEqualTo("USD");
-
-        assertThat(retrieved.getStatus())
-                .isEqualTo(TransactionStatus.COMPLETED);
-
-        assertThat(retrieved.getCreatedAt())
-                .isNotNull();
-    }
-
-    @Test
-    void shouldSaveWithdrawalTransaction() {
-
-        Transaction transaction = createWithdrawal("TXN100000000001");
-
-        Transaction saved = transactionRepository.saveAndFlush(transaction);
-
-        entityManager.clear();
-
-        Transaction retrieved = transactionRepository
-                .findById(saved.getId())
-                .orElseThrow();
-
-        assertThat(retrieved.getTransactionType())
-                .isEqualTo(TransactionType.WITHDRAWAL);
-
-        assertThat(retrieved.getSourceAccount().getId())
-                .isEqualTo(sourceAccount.getId());
-
-        assertThat(retrieved.getDestinationAccount())
-                .isNull();
-    }
-
-    @Test
-    void shouldSaveTransferTransaction() {
-
-        Transaction transaction = createTransfer("TXN100000000001");
-
-        Transaction saved = transactionRepository.saveAndFlush(transaction);
-
-        entityManager.clear();
-
-        Transaction retrieved = transactionRepository
-                .findById(saved.getId())
-                .orElseThrow();
-
-        assertThat(retrieved.getTransactionType())
-                .isEqualTo(TransactionType.TRANSFER);
-
-        assertThat(retrieved.getSourceAccount().getId())
-                .isEqualTo(sourceAccount.getId());
-
-        assertThat(retrieved.getDestinationAccount().getId())
-                .isEqualTo(destinationAccount.getId());
-    }
-
-    // ==========================================
-    // Reference Number Queries
-    // ==========================================
-
-    @Test
-    void shouldFindTransactionByReferenceNumber() {
-
-        Transaction saved = transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
-
-        assertThat(transactionRepository.findByReferenceNumber(
-                "TXN100000000001"))
-                .isPresent()
-                .get()
-                .extracting(Transaction::getId)
-                .isEqualTo(saved.getId());
-    }
-
-    @Test
-    void shouldReturnEmptyForUnknownReferenceNumber() {
-
-        assertThat(transactionRepository.findByReferenceNumber(
-                "TXN999999999999")).isEmpty();
-    }
-
-    @Test
-    void shouldCheckReferenceNumberExistence() {
-
-        transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
-
-        assertThat(transactionRepository.existsByReferenceNumber(
-                "TXN100000000001")).isTrue();
-
-        assertThat(transactionRepository.existsByReferenceNumber(
-                "TXN999999999999")).isFalse();
-    }
-
-    // ==========================================
-    // Idempotency Queries
-    // ==========================================
-
-    @Test
-    void shouldFindTransactionByIdempotencyKey() {
-
-        Transaction saved = transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
-
-        assertThat(transactionRepository.findByIdempotencyKey(
-                saved.getIdempotencyKey()))
-                .isPresent()
-                .get()
-                .extracting(Transaction::getId)
-                .isEqualTo(saved.getId());
-    }
-
-    @Test
-    void shouldReturnEmptyForUnknownIdempotencyKey() {
-
-        assertThat(transactionRepository.findByIdempotencyKey(
-                UUID.randomUUID())).isEmpty();
-    }
-
-    @Test
-    void shouldCheckIdempotencyKeyExistence() {
-
-        Transaction saved = transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
-
-        assertThat(transactionRepository.existsByIdempotencyKey(
-                saved.getIdempotencyKey())).isTrue();
-
-        assertThat(transactionRepository.existsByIdempotencyKey(
-                UUID.randomUUID())).isFalse();
-    }
-
-    // ==========================================
-    // Filtering and Pagination
-    // ==========================================
-
-    @Test
-    void shouldFilterTransactionsByType() {
-
-        transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
-
-        transactionRepository.saveAndFlush(
-                createWithdrawal("TXN100000000002"));
-
-        transactionRepository.saveAndFlush(
-                createTransfer("TXN100000000003"));
-
-        Page<Transaction> result = transactionRepository.findByTransactionType(
-                TransactionType.DEPOSIT,
-                PageRequest.of(0, 10));
-
-        assertThat(result.getTotalElements())
-                .isEqualTo(1);
-
-        assertThat(result.getContent())
-                .allMatch(transaction -> transaction.getTransactionType() == TransactionType.DEPOSIT);
-    }
-
-    @Test
-    void shouldSupportTransactionPagination() {
-
-        for (int i = 1; i <= 5; i++) {
-
-            transactionRepository.saveAndFlush(
-                    createDeposit(
-                            "TXN" + (100000000000L + i)));
+        @Container
+        @ServiceConnection
+        static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+        @Autowired
+        private TransactionRepository transactionRepository;
+
+        @Autowired
+        private AccountRepository accountRepository;
+
+        @Autowired
+        private CustomerRepository customerRepository;
+        @Autowired
+        private UserRepository userRepository;
+
+        @PersistenceContext
+        private EntityManager entityManager;
+
+        private Account sourceAccount;
+        private Account destinationAccount;
+        private User initiatingUser;
+        private User secondUser;
+
+        private static final String REQUEST_HASH = "a".repeat(64);
+
+        @BeforeEach
+        void setUp() {
+
+                Customer customer = new Customer();
+
+                customer.setFirstName("Alex");
+                customer.setLastName("Morgan");
+                customer.setEmail("alex@example.com");
+                customer.setPhoneNumber("+15550101234");
+                customer.setDateOfBirth(
+                                LocalDate.of(1995, 5, 15));
+
+                customer = customerRepository.saveAndFlush(customer);
+                initiatingUser = createUser(
+                                customer,
+                                "alex@example.com");
+
+                Customer secondCustomer = new Customer();
+
+                secondCustomer.setFirstName("Emma");
+                secondCustomer.setLastName("Wilson");
+                secondCustomer.setEmail("emma@example.com");
+                secondCustomer.setPhoneNumber("+15550105678");
+                secondCustomer.setDateOfBirth(
+                                LocalDate.of(1994, 8, 20));
+
+                secondCustomer = customerRepository.saveAndFlush(
+                                secondCustomer);
+
+                secondUser = createUser(
+                                secondCustomer,
+                                "emma@example.com");
+                sourceAccount = createAccount(
+                                customer,
+                                "100000000001",
+                                AccountType.CHECKING);
+
+                destinationAccount = createAccount(
+                                customer,
+                                "100000000002",
+                                AccountType.SAVINGS);
         }
 
-        Page<Transaction> result = transactionRepository.findByTransactionType(
-                TransactionType.DEPOSIT,
-                PageRequest.of(0, 2));
+        // ==========================================
+        // Transaction Persistence
+        // ==========================================
 
-        assertThat(result.getTotalElements()).isEqualTo(5);
-        assertThat(result.getTotalPages()).isEqualTo(3);
-        assertThat(result.getContent()).hasSize(2);
-        assertThat(result.hasNext()).isTrue();
-    }
+        @Test
+        void shouldSaveDepositTransaction() {
 
-    @Test
-    void shouldFilterTransactionsByDateRange() {
+                Transaction transaction = createDeposit("TXN100000000001");
 
-        Instant startDate = Instant.parse("2026-01-01T00:00:00Z");
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
 
-        Instant endDate = Instant.parse("2026-02-01T00:00:00Z");
+                entityManager.clear();
 
-        Transaction first = createDeposit("TXN100000000001");
+                Transaction retrieved = transactionRepository
+                                .findById(saved.getId())
+                                .orElseThrow();
 
-        first.setCreatedAt(startDate);
+                assertThat(retrieved.getId()).isNotNull();
 
-        Transaction second = createDeposit("TXN100000000002");
+                assertThat(retrieved.getReferenceNumber())
+                                .isEqualTo("TXN100000000001");
 
-        second.setCreatedAt(
-                Instant.parse("2026-01-15T10:00:00Z"));
+                assertThat(retrieved.getTransactionType())
+                                .isEqualTo(TransactionType.DEPOSIT);
 
-        Transaction third = createDeposit("TXN100000000003");
+                assertThat(retrieved.getSourceAccount())
+                                .isNull();
 
-        third.setCreatedAt(endDate);
+                assertThat(retrieved.getDestinationAccount().getId())
+                                .isEqualTo(destinationAccount.getId());
 
-        transactionRepository.saveAndFlush(first);
-        transactionRepository.saveAndFlush(second);
-        transactionRepository.saveAndFlush(third);
+                assertThat(retrieved.getAmount())
+                                .isEqualByComparingTo("250.00");
 
-        Page<Transaction> result = transactionRepository
-                .findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
-                        startDate,
-                        endDate,
-                        PageRequest.of(0, 10));
+                assertThat(retrieved.getCurrency())
+                                .isEqualTo("USD");
 
-        assertThat(result.getTotalElements()).isEqualTo(2);
+                assertThat(retrieved.getStatus())
+                                .isEqualTo(TransactionStatus.COMPLETED);
 
-        assertThat(result.getContent())
-                .extracting(Transaction::getReferenceNumber)
-                .containsExactlyInAnyOrder(
-                        "TXN100000000001",
-                        "TXN100000000002");
-    }
+                assertThat(retrieved.getCreatedAt())
+                                .isNotNull();
+        }
 
-    // ==========================================
-    // Database Constraint Validation
-    // ==========================================
+        @Test
+        void shouldSaveWithdrawalTransaction() {
 
-    @Test
-    void shouldRejectDuplicateReferenceNumber() {
+                Transaction transaction = createWithdrawal("TXN100000000001");
 
-        transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
 
-        Transaction duplicate = createDeposit("TXN100000000001");
+                entityManager.clear();
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(duplicate))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                Transaction retrieved = transactionRepository
+                                .findById(saved.getId())
+                                .orElseThrow();
 
-    @Test
-    void shouldRejectDuplicateIdempotencyKey() {
+                assertThat(retrieved.getTransactionType())
+                                .isEqualTo(TransactionType.WITHDRAWAL);
 
-        Transaction first = transactionRepository.saveAndFlush(
-                createDeposit("TXN100000000001"));
+                assertThat(retrieved.getSourceAccount().getId())
+                                .isEqualTo(sourceAccount.getId());
+
+                assertThat(retrieved.getDestinationAccount())
+                                .isNull();
+        }
+
+        @Test
+        void shouldSaveTransferTransaction() {
+
+                Transaction transaction = createTransfer("TXN100000000001");
+
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
+
+                entityManager.clear();
+
+                Transaction retrieved = transactionRepository
+                                .findById(saved.getId())
+                                .orElseThrow();
+
+                assertThat(retrieved.getTransactionType())
+                                .isEqualTo(TransactionType.TRANSFER);
+
+                assertThat(retrieved.getSourceAccount().getId())
+                                .isEqualTo(sourceAccount.getId());
+
+                assertThat(retrieved.getDestinationAccount().getId())
+                                .isEqualTo(destinationAccount.getId());
+        }
+
+        // ==========================================
+        // Reference Number Queries
+        // ==========================================
+
+        @Test
+        void shouldFindTransactionByReferenceNumber() {
+
+                Transaction saved = transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000001"));
+
+                assertThat(transactionRepository.findByReferenceNumber(
+                                "TXN100000000001"))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(saved.getId());
+        }
+
+        @Test
+        void shouldReturnEmptyForUnknownReferenceNumber() {
+
+                assertThat(transactionRepository.findByReferenceNumber(
+                                "TXN999999999999")).isEmpty();
+        }
+
+        @Test
+        void shouldCheckReferenceNumberExistence() {
+
+                transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000001"));
+
+                assertThat(transactionRepository.existsByReferenceNumber(
+                                "TXN100000000001")).isTrue();
+
+                assertThat(transactionRepository.existsByReferenceNumber(
+                                "TXN999999999999")).isFalse();
+        }
+
+        // ==========================================
+        // Idempotency Queries
+        // ==========================================
+        // ==========================================
+        // Legacy Idempotency Queries
+        // ==========================================
+
+        @Test
+        void shouldFindLegacyTransactionByIdempotencyKey() {
+
+                Transaction saved = transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000001"));
+
+                entityManager.clear();
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUserIsNullAndIdempotencyKey(
+                                                saved.getIdempotencyKey()))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(saved.getId());
+        }
+
+        @Test
+        void shouldReturnEmptyForUnknownLegacyIdempotencyKey() {
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUserIsNullAndIdempotencyKey(
+                                                UUID.randomUUID()))
+                                .isEmpty();
+        }
+
+        @Test
+        void shouldExcludeUserScopedTransactionFromLegacyLookup() {
+
+                Transaction transaction = createDeposit("TXN100000000001");
+
+                transaction.setInitiatedByUser(initiatingUser);
+
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
+
+                entityManager.clear();
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUserIsNullAndIdempotencyKey(
+                                                saved.getIdempotencyKey()))
+                                .isEmpty();
+        }
+        // ==========================================
+        // User-Scoped Idempotency Queries
+        // ==========================================
+
+        @Test
+        void shouldFindTransactionByUserIdAndIdempotencyKey() {
+
+                Transaction transaction = createDeposit("TXN100000000001");
+
+                transaction.setInitiatedByUser(initiatingUser);
+
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
+
+                entityManager.clear();
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                saved.getIdempotencyKey()))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(saved.getId());
+        }
+
+        @Test
+        void shouldReturnEmptyForUnknownUserScopedKey() {
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                UUID.randomUUID()))
+                                .isEmpty();
+        }
+
+        @Test
+        void shouldNotReturnAnotherUsersTransaction() {
+
+                Transaction transaction = createDeposit("TXN100000000001");
+
+                transaction.setInitiatedByUser(initiatingUser);
+
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
+
+                entityManager.clear();
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                secondUser.getId(),
+                                                saved.getIdempotencyKey()))
+                                .isEmpty();
+        }
+
+        @Test
+        void shouldCheckUserScopedIdempotencyKeyExistence() {
+
+                Transaction transaction = createDeposit("TXN100000000001");
+
+                transaction.setInitiatedByUser(initiatingUser);
+
+                Transaction saved = transactionRepository.saveAndFlush(transaction);
+
+                assertThat(transactionRepository
+                                .existsByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                saved.getIdempotencyKey()))
+                                .isTrue();
+
+                assertThat(transactionRepository
+                                .existsByInitiatedByUser_IdAndIdempotencyKey(
+                                                secondUser.getId(),
+                                                saved.getIdempotencyKey()))
+                                .isFalse();
+
+                assertThat(transactionRepository
+                                .existsByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                UUID.randomUUID()))
+                                .isFalse();
+        }
+
+        @Test
+        void shouldExcludeLegacyTransactionFromUserScopedLookup() {
+
+                Transaction saved = transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000001"));
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                saved.getIdempotencyKey()))
+                                .isEmpty();
+        }
+
+        @Test
+        void shouldCountTransactionsByInitiatingUser() {
+
+                Transaction first = createDeposit("TXN100000000001");
+
+                first.setInitiatedByUser(initiatingUser);
+
+                Transaction second = createDeposit("TXN100000000002");
+
+                second.setInitiatedByUser(initiatingUser);
+
+                transactionRepository.saveAndFlush(first);
+                transactionRepository.saveAndFlush(second);
+
+                transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000003"));
+
+                assertThat(transactionRepository
+                                .countByInitiatedByUser_Id(
+                                                initiatingUser.getId()))
+                                .isEqualTo(2L);
+
+                assertThat(transactionRepository
+                                .countByInitiatedByUser_Id(
+                                                secondUser.getId()))
+                                .isZero();
+        }
+        // ==========================================
+        // Filtering and Pagination
+        // ==========================================
+
+        @Test
+        void shouldFilterTransactionsByType() {
+
+                transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000001"));
+
+                transactionRepository.saveAndFlush(
+                                createWithdrawal("TXN100000000002"));
+
+                transactionRepository.saveAndFlush(
+                                createTransfer("TXN100000000003"));
+
+                Page<Transaction> result = transactionRepository.findByTransactionType(
+                                TransactionType.DEPOSIT,
+                                PageRequest.of(0, 10));
+
+                assertThat(result.getTotalElements())
+                                .isEqualTo(1);
+
+                assertThat(result.getContent())
+                                .allMatch(transaction -> transaction.getTransactionType() == TransactionType.DEPOSIT);
+        }
+
+        @Test
+        void shouldSupportTransactionPagination() {
+
+                for (int i = 1; i <= 5; i++) {
+
+                        transactionRepository.saveAndFlush(
+                                        createDeposit(
+                                                        "TXN" + (100000000000L + i)));
+                }
+
+                Page<Transaction> result = transactionRepository.findByTransactionType(
+                                TransactionType.DEPOSIT,
+                                PageRequest.of(0, 2));
+
+                assertThat(result.getTotalElements()).isEqualTo(5);
+                assertThat(result.getTotalPages()).isEqualTo(3);
+                assertThat(result.getContent()).hasSize(2);
+                assertThat(result.hasNext()).isTrue();
+        }
+
+        @Test
+        void shouldFilterTransactionsByDateRange() {
+
+                Instant startDate = Instant.parse("2026-01-01T00:00:00Z");
+
+                Instant endDate = Instant.parse("2026-02-01T00:00:00Z");
+
+                Transaction first = createDeposit("TXN100000000001");
+
+                first.setCreatedAt(startDate);
+
+                Transaction second = createDeposit("TXN100000000002");
+
+                second.setCreatedAt(
+                                Instant.parse("2026-01-15T10:00:00Z"));
+
+                Transaction third = createDeposit("TXN100000000003");
+
+                third.setCreatedAt(endDate);
+
+                transactionRepository.saveAndFlush(first);
+                transactionRepository.saveAndFlush(second);
+                transactionRepository.saveAndFlush(third);
+
+                Page<Transaction> result = transactionRepository
+                                .findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                                                startDate,
+                                                endDate,
+                                                PageRequest.of(0, 10));
+
+                assertThat(result.getTotalElements()).isEqualTo(2);
+
+                assertThat(result.getContent())
+                                .extracting(Transaction::getReferenceNumber)
+                                .containsExactlyInAnyOrder(
+                                                "TXN100000000001",
+                                                "TXN100000000002");
+        }
+
+        // ==========================================
+        // Database Constraint Validation
+        // ==========================================
+
+        @Test
+        void shouldRejectDuplicateReferenceNumber() {
+
+                transactionRepository.saveAndFlush(
+                                createDeposit("TXN100000000001"));
+
+                Transaction duplicate = createDeposit("TXN100000000001");
+
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(duplicate))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
+
+        @Test
+        void shouldAllowSameIdempotencyKeyForDifferentUsers() {
+
+                UUID sharedKey = UUID.randomUUID();
+
+                Transaction first = createDeposit("TXN100000000001");
+
+                first.setInitiatedByUser(initiatingUser);
+                first.setIdempotencyKey(sharedKey);
+
+                Transaction second = createDeposit("TXN100000000002");
+
+                second.setInitiatedByUser(secondUser);
+                second.setIdempotencyKey(sharedKey);
+
+                Transaction savedFirst = transactionRepository.saveAndFlush(first);
+
+                Transaction savedSecond = transactionRepository.saveAndFlush(second);
+
+                entityManager.clear();
+
+                assertThat(savedFirst.getId())
+                                .isNotEqualTo(savedSecond.getId());
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                sharedKey))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(savedFirst.getId());
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                secondUser.getId(),
+                                                sharedKey))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(savedSecond.getId());
+        }
+
+        @Test
+        void shouldRejectDuplicateIdempotencyKeyForSameUser() {
+
+                UUID sharedKey = UUID.randomUUID();
+
+                Transaction first = createDeposit("TXN100000000001");
+
+                first.setInitiatedByUser(initiatingUser);
+                first.setIdempotencyKey(sharedKey);
+
+                transactionRepository.saveAndFlush(first);
+
+                Transaction duplicate = createDeposit("TXN100000000002");
+
+                duplicate.setInitiatedByUser(initiatingUser);
+                duplicate.setIdempotencyKey(sharedKey);
+
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(duplicate))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
+
+        @Test
+        void shouldAllowSameKeyForLegacyAndUserScopedTransactions() {
+
+                UUID sharedKey = UUID.randomUUID();
+
+                Transaction legacy = createDeposit("TXN100000000001");
+
+                legacy.setIdempotencyKey(sharedKey);
+
+                Transaction userScoped = createDeposit("TXN100000000002");
+
+                userScoped.setInitiatedByUser(initiatingUser);
+                userScoped.setIdempotencyKey(sharedKey);
+
+                Transaction savedLegacy = transactionRepository.saveAndFlush(legacy);
+
+                Transaction savedUserScoped = transactionRepository.saveAndFlush(userScoped);
+
+                entityManager.clear();
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUserIsNullAndIdempotencyKey(
+                                                sharedKey))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(savedLegacy.getId());
+
+                assertThat(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                initiatingUser.getId(),
+                                                sharedKey))
+                                .isPresent()
+                                .get()
+                                .extracting(Transaction::getId)
+                                .isEqualTo(savedUserScoped.getId());
+        }
+
+        @Test
+        void shouldAllowDifferentIdempotencyKeysForSameUser() {
+
+                Transaction first = createDeposit("TXN100000000001");
+
+                first.setInitiatedByUser(initiatingUser);
+
+                Transaction second = createDeposit("TXN100000000002");
+
+                second.setInitiatedByUser(initiatingUser);
+
+                transactionRepository.saveAndFlush(first);
+                transactionRepository.saveAndFlush(second);
+
+                assertThat(first.getIdempotencyKey())
+                                .isNotEqualTo(second.getIdempotencyKey());
+
+                assertThat(transactionRepository
+                                .countByInitiatedByUser_Id(
+                                                initiatingUser.getId()))
+                                .isEqualTo(2L);
+        }
+
+        @Test
+        void shouldRejectDuplicateLegacyIdempotencyKey() {
+                Transaction first = transactionRepository.saveAndFlush(
+                        createDeposit("TXN100000000001"));
 
         Transaction duplicate = createDeposit("TXN100000000002");
 
-        duplicate.setIdempotencyKey(
-                first.getIdempotencyKey());
+        duplicate.setIdempotencyKey(first.getIdempotencyKey());
 
         assertThatThrownBy(() -> transactionRepository.saveAndFlush(duplicate))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectZeroAmount() {
+       @Test
+        void shouldRejectZeroAmount() {
 
-        Transaction transaction = createDeposit("TXN100000000001");
+                Transaction transaction = createDeposit("TXN100000000001");
 
-        transaction.setAmount(BigDecimal.ZERO);
+                transaction.setAmount(BigDecimal.ZERO);
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectNegativeAmount() {
+        @Test
+        void shouldRejectNegativeAmount() {
 
-        Transaction transaction = createDeposit("TXN100000000001");
+                Transaction transaction = createDeposit("TXN100000000001");
 
-        transaction.setAmount(new BigDecimal("-100.00"));
+                transaction.setAmount(new BigDecimal("-100.00"));
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectUnsupportedCurrency() {
+        @Test
+        void shouldRejectUnsupportedCurrency() {
 
-        Transaction transaction = createDeposit("TXN100000000001");
+                Transaction transaction = createDeposit("TXN100000000001");
 
-        transaction.setCurrency("EUR");
+                transaction.setCurrency("EUR");
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectInvalidReferenceNumber() {
+        @Test
+        void shouldRejectInvalidReferenceNumber() {
 
-        Transaction transaction = createDeposit("INVALID123");
+                Transaction transaction = createDeposit("INVALID123");
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectInvalidRequestHash() {
+        @Test
+        void shouldRejectInvalidRequestHash() {
 
-        Transaction transaction = createDeposit("TXN100000000001");
+                Transaction transaction = createDeposit("TXN100000000001");
 
-        transaction.setRequestHash("invalid-hash");
+                transaction.setRequestHash("invalid-hash");
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectDepositWithSourceAccount() {
+        @Test
+        void shouldRejectDepositWithSourceAccount() {
 
-        Transaction transaction = createDeposit("TXN100000000001");
+                Transaction transaction = createDeposit("TXN100000000001");
 
-        transaction.setSourceAccount(sourceAccount);
+                transaction.setSourceAccount(sourceAccount);
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectWithdrawalWithDestinationAccount() {
+        @Test
+        void shouldRejectWithdrawalWithDestinationAccount() {
 
-        Transaction transaction = createWithdrawal("TXN100000000001");
+                Transaction transaction = createWithdrawal("TXN100000000001");
 
-        transaction.setDestinationAccount(destinationAccount);
+                transaction.setDestinationAccount(destinationAccount);
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectTransferToSameAccount() {
+        @Test
+        void shouldRejectTransferToSameAccount() {
 
-        Transaction transaction = createTransfer("TXN100000000001");
+                Transaction transaction = createTransfer("TXN100000000001");
 
-        transaction.setDestinationAccount(sourceAccount);
+                transaction.setDestinationAccount(sourceAccount);
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    @Test
-    void shouldRejectTransferWithoutDestinationAccount() {
+        @Test
+        void shouldRejectTransferWithoutDestinationAccount() {
 
-        Transaction transaction = createTransfer("TXN100000000001");
+                Transaction transaction = createTransfer("TXN100000000001");
 
-        transaction.setDestinationAccount(null);
+                transaction.setDestinationAccount(null);
 
-        assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
+                assertThatThrownBy(() -> transactionRepository.saveAndFlush(transaction))
+                                .isInstanceOf(DataIntegrityViolationException.class);
+        }
 
-    // ==========================================
-    // Repository Locking Queries
-    // ==========================================
+        // ==========================================
+        // Repository Locking Queries
+        // ==========================================
 
-    @Test
-    void shouldRetrieveAccountWithPessimisticWriteLock() {
+        @Test
+        void shouldRetrieveAccountWithPessimisticWriteLock() {
 
-        entityManager.clear();
+                entityManager.clear();
 
-        Account account = accountRepository
-                .findByIdForUpdate(sourceAccount.getId())
-                .orElseThrow();
+                Account account = accountRepository
+                                .findByIdForUpdate(sourceAccount.getId())
+                                .orElseThrow();
 
-        assertThat(account.getId())
-                .isEqualTo(sourceAccount.getId());
+                assertThat(account.getId())
+                                .isEqualTo(sourceAccount.getId());
 
-        assertThat(entityManager.getLockMode(account))
-                .isEqualTo(
-                        jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-    }
+                assertThat(entityManager.getLockMode(account))
+                                .isEqualTo(
+                                                jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        }
 
-    @Test
-    void shouldRetrieveCustomerWithPessimisticReadLock() {
+        @Test
+        void shouldRetrieveCustomerWithPessimisticReadLock() {
 
-        UUID customerId = sourceAccount.getCustomer().getId();
+                UUID customerId = sourceAccount.getCustomer().getId();
 
-        entityManager.clear();
+                entityManager.clear();
 
-        Customer customer = customerRepository
-                .findByIdForShare(customerId)
-                .orElseThrow();
+                Customer customer = customerRepository
+                                .findByIdForShare(customerId)
+                                .orElseThrow();
 
-        assertThat(customer.getId())
-                .isEqualTo(customerId);
+                assertThat(customer.getId())
+                                .isEqualTo(customerId);
 
-        assertThat(entityManager.getLockMode(customer))
-                .isEqualTo(
-                        jakarta.persistence.LockModeType.PESSIMISTIC_READ);
-    }
+                assertThat(entityManager.getLockMode(customer))
+                                .isEqualTo(
+                                                jakarta.persistence.LockModeType.PESSIMISTIC_READ);
+        }
 
-    @Test
-    void shouldFindCustomerIdByAccountId() {
+        @Test
+        void shouldFindCustomerIdByAccountId() {
 
-        assertThat(accountRepository.findCustomerIdByAccountId(
-                sourceAccount.getId())).contains(
-                        sourceAccount.getCustomer().getId());
-    }
+                assertThat(accountRepository.findCustomerIdByAccountId(
+                                sourceAccount.getId())).contains(
+                                                sourceAccount.getCustomer().getId());
+        }
 
-    // ==========================================
-    // Helper Methods
-    // ==========================================
+        // ==========================================
+        // Helper Methods
+        // ==========================================
+        private User createUser(
+                        Customer customer,
+                        String email) {
 
-    private Account createAccount(
-            Customer customer,
-            String accountNumber,
-            AccountType accountType) {
+                User user = new User();
 
-        Account account = new Account();
+                user.setCustomer(customer);
+                user.setEmail(email);
+                user.setPasswordHash("test-password-hash");
+                user.setEnabled(true);
+                user.setAccountNonLocked(true);
 
-        account.setCustomer(customer);
-        account.setAccountNumber(accountNumber);
-        account.setAccountType(accountType);
-        account.setBalance(new BigDecimal("1000.00"));
+                return userRepository.saveAndFlush(user);
+        }
 
-        return accountRepository.saveAndFlush(account);
-    }
+        private Account createAccount(
+                        Customer customer,
+                        String accountNumber,
+                        AccountType accountType) {
 
-    private Transaction createBaseTransaction(
-            String referenceNumber,
-            TransactionType type) {
+                Account account = new Account();
 
-        Transaction transaction = new Transaction();
+                account.setCustomer(customer);
+                account.setAccountNumber(accountNumber);
+                account.setAccountType(accountType);
+                account.setBalance(new BigDecimal("1000.00"));
 
-        transaction.setReferenceNumber(referenceNumber);
-        transaction.setTransactionType(type);
-        transaction.setAmount(new BigDecimal("250.00"));
-        transaction.setCurrency("USD");
-        transaction.setStatus(TransactionStatus.COMPLETED);
-        transaction.setDescription("Repository test transaction");
-        transaction.setIdempotencyKey(UUID.randomUUID());
-        transaction.setRequestHash(REQUEST_HASH);
+                return accountRepository.saveAndFlush(account);
+        }
 
-        return transaction;
-    }
+        private Transaction createBaseTransaction(
+                        String referenceNumber,
+                        TransactionType type) {
 
-    private Transaction createDeposit(String referenceNumber) {
+                Transaction transaction = new Transaction();
 
-        Transaction transaction = createBaseTransaction(
-                referenceNumber,
-                TransactionType.DEPOSIT);
+                transaction.setReferenceNumber(referenceNumber);
+                transaction.setTransactionType(type);
+                transaction.setAmount(new BigDecimal("250.00"));
+                transaction.setCurrency("USD");
+                transaction.setStatus(TransactionStatus.COMPLETED);
+                transaction.setDescription("Repository test transaction");
+                transaction.setIdempotencyKey(UUID.randomUUID());
+                transaction.setRequestHash(REQUEST_HASH);
 
-        transaction.setDestinationAccount(destinationAccount);
+                return transaction;
+        }
 
-        return transaction;
-    }
+        private Transaction createDeposit(String referenceNumber) {
 
-    private Transaction createWithdrawal(String referenceNumber) {
+                Transaction transaction = createBaseTransaction(
+                                referenceNumber,
+                                TransactionType.DEPOSIT);
 
-        Transaction transaction = createBaseTransaction(
-                referenceNumber,
-                TransactionType.WITHDRAWAL);
+                transaction.setDestinationAccount(destinationAccount);
 
-        transaction.setSourceAccount(sourceAccount);
+                return transaction;
+        }
 
-        return transaction;
-    }
+        private Transaction createWithdrawal(String referenceNumber) {
 
-    private Transaction createTransfer(String referenceNumber) {
+                Transaction transaction = createBaseTransaction(
+                                referenceNumber,
+                                TransactionType.WITHDRAWAL);
 
-        Transaction transaction = createBaseTransaction(
-                referenceNumber,
-                TransactionType.TRANSFER);
+                transaction.setSourceAccount(sourceAccount);
 
-        transaction.setSourceAccount(sourceAccount);
-        transaction.setDestinationAccount(destinationAccount);
+                return transaction;
+        }
 
-        return transaction;
-    }
+        private Transaction createTransfer(String referenceNumber) {
+
+                Transaction transaction = createBaseTransaction(
+                                referenceNumber,
+                                TransactionType.TRANSFER);
+
+                transaction.setSourceAccount(sourceAccount);
+                transaction.setDestinationAccount(destinationAccount);
+
+                return transaction;
+        }
 }

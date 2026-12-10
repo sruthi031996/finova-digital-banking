@@ -68,4 +68,12 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
             """)
     Optional<UUID> findCustomerIdByAccountId(
             @Param("accountId") UUID accountId);
+
+    @Query("""
+            SELECT a.customer.id
+            FROM Account a
+            WHERE a.accountNumber = :accountNumber
+            """)
+    Optional<UUID> findCustomerIdByAccountNumber(
+            @Param("accountNumber") String accountNumber);
 }

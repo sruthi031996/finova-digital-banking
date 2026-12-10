@@ -1,6 +1,7 @@
 package com.finova.banking.transaction.entity;
 
 import com.finova.banking.account.entity.Account;
+import com.finova.banking.security.entity.User;
 
 import jakarta.persistence.*;
 
@@ -52,8 +53,11 @@ public class Transaction {
     @Column(name = "description", length = 255, updatable = false)
     private String description;
 
-    @Column(name = "idempotency_key", nullable = false, unique = true, updatable = false)
+    @Column(name = "idempotency_key", nullable = false, updatable = false)
     private UUID idempotencyKey;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "initiated_by_user_id", updatable = false)
+    private User initiatedByUser;
 
     @Column(name = "request_hash", nullable = false, length = 64, updatable = false)
     private String requestHash;
@@ -68,4 +72,5 @@ public class Transaction {
             createdAt = Instant.now();
         }
     }
+
 }

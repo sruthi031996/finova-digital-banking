@@ -7,6 +7,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -19,14 +21,21 @@ public interface TransactionRepository
     Optional<Transaction> findByReferenceNumber(
             String referenceNumber);
 
-    Optional<Transaction> findByIdempotencyKey(
-            UUID idempotencyKey);
-
     boolean existsByReferenceNumber(
             String referenceNumber);
 
-    boolean existsByIdempotencyKey(
+    Optional<Transaction> findByInitiatedByUser_IdAndIdempotencyKey(
+            UUID userId,
             UUID idempotencyKey);
+
+    boolean existsByInitiatedByUser_IdAndIdempotencyKey(
+            UUID userId,
+            UUID idempotencyKey);
+
+    Optional<Transaction> findByInitiatedByUserIsNullAndIdempotencyKey(
+            UUID idempotencyKey);
+
+    long countByInitiatedByUser_Id(UUID userId);
 
     Page<Transaction> findByTransactionType(
             TransactionType transactionType,
@@ -36,4 +45,35 @@ public interface TransactionRepository
             Instant startDate,
             Instant endDate,
             Pageable pageable);
+
+    @Query("""
+            SELECT COUNT(t)
+            FROM Transaction t
+            LEFT JOIN t.sourceAccount source
+            LEFT JOIN t.destinationAccount destination
+            WHERE t.id = :transactionId
+            AND (
+                source.customer.id = :customerId
+                OR destination.customer.id = :customerId
+            )
+            """)
+    long countOwnedTransactionById(
+            @Param("transactionId") UUID transactionId,
+            @Param("customerId") UUID customerId);
+
+    @Query("""
+            SELECT COUNT(t)
+            FROM Transaction t
+            LEFT JOIN t.sourceAccount source
+            LEFT JOIN t.destinationAccount destination
+            WHERE t.referenceNumber = :referenceNumber
+            AND (
+                source.customer.id = :customerId
+                OR destination.customer.id = :customerId
+            )
+            """)
+    long countOwnedTransactionByReference(
+            @Param("referenceNumber") String referenceNumber,
+            @Param("customerId") UUID customerId);
+
 }

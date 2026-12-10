@@ -8,7 +8,7 @@ import com.finova.banking.common.response.PagedResponse;
 import com.finova.banking.customer.dto.*;
 import com.finova.banking.customer.entity.CustomerStatus;
 import com.finova.banking.customer.service.CustomerService;
-
+import org.springframework.security.access.prepost.PreAuthorize;
 import jakarta.validation.Valid;
 
 import lombok.RequiredArgsConstructor;
@@ -47,6 +47,7 @@ public class CustomerController {
     // ==============================
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<CustomerResponse>> createCustomer(
             @Valid @RequestBody CreateCustomerRequest request) {
 
@@ -66,6 +67,7 @@ public class CustomerController {
     // ==============================
 
     @GetMapping("/{id}")
+    @PreAuthorize("@resourceAuthorization.canAccessCustomer(authentication, #id)")
     public ResponseEntity<ApiResponse<CustomerResponse>> getCustomerById(@PathVariable UUID id) {
 
         CustomerResponse customer = customerService.getCustomerById(id);
@@ -81,6 +83,7 @@ public class CustomerController {
     // ==============================
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<PagedResponse<CustomerResponse>>> getAllCustomers(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -103,6 +106,7 @@ public class CustomerController {
     // ==============================
 
     @GetMapping("/search")
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<PagedResponse<CustomerResponse>>> searchCustomers(
             @RequestParam String lastName,
             @RequestParam(defaultValue = "0") int page,
@@ -127,6 +131,7 @@ public class CustomerController {
     // ==============================
 
     @GetMapping("/filter")
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<PagedResponse<CustomerResponse>>> getCustomersByStatus(
             @RequestParam CustomerStatus status,
             @RequestParam(defaultValue = "0") int page,
@@ -151,6 +156,7 @@ public class CustomerController {
     // ==============================
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<CustomerResponse>> updateCustomer(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCustomerRequest request) {
@@ -168,6 +174,7 @@ public class CustomerController {
     // ==============================
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<CustomerResponse>> updateCustomerStatus(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCustomerStatusRequest request) {

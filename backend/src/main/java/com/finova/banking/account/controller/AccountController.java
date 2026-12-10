@@ -24,6 +24,7 @@ import org.springframework.data.domain.Sort;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.net.URI;
 import java.util.Set;
@@ -32,6 +33,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/accounts")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
 public class AccountController {
 
     private final AccountService accountService;
@@ -49,6 +51,7 @@ public class AccountController {
     // ==============================
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<AccountResponse>> createAccount(
             @Valid @RequestBody CreateAccountRequest request) {
 
@@ -69,6 +72,7 @@ public class AccountController {
     // ==============================
 
     @GetMapping("/{id}")
+    @PreAuthorize("@resourceAuthorization.canAccessAccount(authentication, #id)")
     public ResponseEntity<ApiResponse<AccountResponse>> getAccountById(
             @PathVariable UUID id) {
 
@@ -85,6 +89,7 @@ public class AccountController {
     // ==============================
 
     @GetMapping("/number/{accountNumber}")
+    @PreAuthorize("@resourceAuthorization.canAccessAccountByNumber(authentication, #accountNumber)")
     public ResponseEntity<ApiResponse<AccountResponse>> getAccountByNumber(
             @PathVariable String accountNumber) {
 
@@ -102,6 +107,7 @@ public class AccountController {
     // ==============================
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<PagedResponse<AccountResponse>>> getAllAccounts(
 
             @RequestParam(defaultValue = "0") int page,
@@ -131,6 +137,7 @@ public class AccountController {
     // ==============================
 
     @GetMapping("/customer/{customerId}")
+    @PreAuthorize("@resourceAuthorization.canAccessCustomer(authentication, #customerId)")
     public ResponseEntity<ApiResponse<PagedResponse<AccountResponse>>> getAccountsByCustomer(
 
             @PathVariable UUID customerId,
@@ -164,6 +171,7 @@ public class AccountController {
     // ==============================
 
     @GetMapping("/filter")
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<PagedResponse<AccountResponse>>> filterAccounts(
 
             @RequestParam(required = false) AccountStatus status,
@@ -200,6 +208,7 @@ public class AccountController {
     // ==============================
 
     @GetMapping("/{id}/balance")
+    @PreAuthorize("@resourceAuthorization.canAccessAccount(authentication, #id)")
     public ResponseEntity<ApiResponse<AccountBalanceResponse>> getAccountBalance(
             @PathVariable UUID id) {
 
@@ -216,6 +225,7 @@ public class AccountController {
     // ==============================
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('BANKER', 'ADMIN')")
     public ResponseEntity<ApiResponse<AccountResponse>> updateAccountStatus(
 
             @PathVariable UUID id,

@@ -19,7 +19,12 @@ import com.finova.banking.transaction.idempotency.TransactionIdempotencyService;
 import com.finova.banking.transaction.mapper.TransactionMapper;
 import com.finova.banking.transaction.repository.TransactionRepository;
 import com.finova.banking.transaction.repository.TransactionEntryRepository;
+import com.finova.banking.security.entity.User;
+import com.finova.banking.security.principal.FinovaUserPrincipal;
+import com.finova.banking.security.repository.UserRepository;
+import com.finova.banking.security.service.CurrentUserService;
 
+import org.springframework.security.access.AccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -43,516 +48,590 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class TransactionServiceImpl
-        implements TransactionService {
+                implements TransactionService {
 
-    private static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999999999999.99");
+        private static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999999999999.99");
 
-    private final TransactionRepository transactionRepository;
+        private final TransactionRepository transactionRepository;
 
-    private final TransactionEntryRepository entryRepository;
+        private final TransactionEntryRepository entryRepository;
 
-    private final AccountRepository accountRepository;
+        private final AccountRepository accountRepository;
 
-    private final CustomerRepository customerRepository;
+        private final CustomerRepository customerRepository;
 
-    private final TransactionMapper transactionMapper;
+        private final TransactionMapper transactionMapper;
 
-    private final TransactionReferenceGenerator referenceGenerator;
+        private final TransactionReferenceGenerator referenceGenerator;
 
-    private final TransactionRequestHasher requestHasher;
+        private final TransactionRequestHasher requestHasher;
 
-    private final TransactionIdempotencyService idempotencyService;
+        private final TransactionIdempotencyService idempotencyService;
 
-    // ==========================================
-    // Deposit
-    // ==========================================
+        private final CurrentUserService currentUserService;
 
-    @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TransactionResponse deposit(
-            DepositRequest request,
-            UUID idempotencyKey) {
+        private final UserRepository userRepository;
 
-        validateAccountId(request.accountId());
-        validateAmount(request.amount());
-        validateDescription(request.description());
+        // ==========================================
+        // Deposit
+        // ==========================================
 
-        String requestHash = requestHasher.hashDeposit(request);
+        @Override
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public TransactionResponse deposit(
+                        DepositRequest request,
+                        UUID idempotencyKey) {
+                FinovaUserPrincipal principal = currentUserService.requireCustomer();
 
-        Optional<Transaction> existingTransaction = idempotencyService.findExistingTransaction(
-                idempotencyKey,
-                requestHash);
+                User initiatingUser = requireInitiatingUser(principal);
 
-        if (existingTransaction.isPresent()) {
-            return buildTransactionResponse(
-                    existingTransaction.get());
+                validateAccountId(request.accountId());
+                validateAmount(request.amount());
+                validateDescription(request.description());
+
+                validateAccountOwnership(
+                                request.accountId(),
+                                principal.getCustomerId());
+
+                String requestHash = requestHasher.hashDeposit(request);
+
+                Optional<Transaction> existingTransaction = idempotencyService.findExistingTransaction(
+                                principal.getUserId(),
+                                idempotencyKey,
+                                requestHash);
+
+                if (existingTransaction.isPresent()) {
+                        return buildTransactionResponse(
+                                        existingTransaction.get());
+                }
+
+                Account account = lockAccounts(
+                                List.of(request.accountId())).get(request.accountId());
+
+                BigDecimal amount = normalizeAmount(
+                                request.amount());
+
+                BigDecimal balanceBefore = account.getBalance();
+
+                BigDecimal balanceAfter = balanceBefore.add(amount);
+
+                validateMaximumBalance(balanceAfter);
+
+                Transaction transaction = transactionMapper.toDepositEntity(
+                                request,
+                                account,
+                                referenceGenerator.generateReferenceNumber(),
+                                idempotencyKey,
+                                requestHash);
+                transaction.setInitiatedByUser(initiatingUser);
+
+                Transaction savedTransaction = transactionRepository.saveAndFlush(transaction);
+
+                TransactionEntry entry = transactionMapper.toEntryEntity(
+                                savedTransaction,
+                                account,
+                                EntryType.CREDIT,
+                                balanceBefore,
+                                balanceAfter);
+
+                account.setBalance(balanceAfter);
+
+                accountRepository.saveAndFlush(account);
+
+                TransactionEntry savedEntry = entryRepository.saveAndFlush(entry);
+
+                log.info(
+                                "Deposit completed. Transaction ID: {}",
+                                savedTransaction.getId());
+
+                return transactionMapper.toResponse(
+                                savedTransaction,
+                                List.of(savedEntry));
         }
 
-        Account account = lockAccounts(
-                List.of(request.accountId())).get(request.accountId());
+        // ==========================================
+        // Withdrawal
+        // ==========================================
 
-        BigDecimal amount = normalizeAmount(
-                request.amount());
+        @Override
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public TransactionResponse withdraw(
+                        WithdrawalRequest request,
+                        UUID idempotencyKey) {
+                FinovaUserPrincipal principal = currentUserService.requireCustomer();
 
-        BigDecimal balanceBefore = account.getBalance();
+                User initiatingUser = requireInitiatingUser(principal);
 
-        BigDecimal balanceAfter = balanceBefore.add(amount);
+                validateAccountId(request.accountId());
+                validateAmount(request.amount());
+                validateDescription(request.description());
 
-        validateMaximumBalance(balanceAfter);
+                validateAccountOwnership(
+                                request.accountId(),
+                                principal.getCustomerId());
 
-        Transaction transaction = transactionMapper.toDepositEntity(
-                request,
-                account,
-                referenceGenerator.generateReferenceNumber(),
-                idempotencyKey,
-                requestHash);
+                String requestHash = requestHasher.hashWithdrawal(request);
 
-        Transaction savedTransaction = transactionRepository.saveAndFlush(transaction);
+                Optional<Transaction> existingTransaction = idempotencyService.findExistingTransaction(
+                                principal.getUserId(),
+                                idempotencyKey,
+                                requestHash);
 
-        TransactionEntry entry = transactionMapper.toEntryEntity(
-                savedTransaction,
-                account,
-                EntryType.CREDIT,
-                balanceBefore,
-                balanceAfter);
+                if (existingTransaction.isPresent()) {
+                        return buildTransactionResponse(
+                                        existingTransaction.get());
+                }
 
-        account.setBalance(balanceAfter);
+                Account account = lockAccounts(
+                                List.of(request.accountId())).get(request.accountId());
 
-        accountRepository.saveAndFlush(account);
+                BigDecimal amount = normalizeAmount(
+                                request.amount());
 
-        TransactionEntry savedEntry = entryRepository.saveAndFlush(entry);
+                BigDecimal balanceBefore = account.getBalance();
 
-        log.info(
-                "Deposit completed. Transaction ID: {}",
-                savedTransaction.getId());
+                validateSufficientFunds(
+                                balanceBefore,
+                                amount);
 
-        return transactionMapper.toResponse(
-                savedTransaction,
-                List.of(savedEntry));
-    }
+                BigDecimal balanceAfter = balanceBefore.subtract(amount);
 
-    // ==========================================
-    // Withdrawal
-    // ==========================================
+                Transaction transaction = transactionMapper.toWithdrawalEntity(
+                                request,
+                                account,
+                                referenceGenerator.generateReferenceNumber(),
+                                idempotencyKey,
+                                requestHash);
+                transaction.setInitiatedByUser(initiatingUser);
 
-    @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TransactionResponse withdraw(
-            WithdrawalRequest request,
-            UUID idempotencyKey) {
+                Transaction savedTransaction = transactionRepository.saveAndFlush(transaction);
 
-        validateAccountId(request.accountId());
-        validateAmount(request.amount());
-        validateDescription(request.description());
+                TransactionEntry entry = transactionMapper.toEntryEntity(
+                                savedTransaction,
+                                account,
+                                EntryType.DEBIT,
+                                balanceBefore,
+                                balanceAfter);
 
-        String requestHash = requestHasher.hashWithdrawal(request);
+                account.setBalance(balanceAfter);
 
-        Optional<Transaction> existingTransaction = idempotencyService.findExistingTransaction(
-                idempotencyKey,
-                requestHash);
+                accountRepository.saveAndFlush(account);
 
-        if (existingTransaction.isPresent()) {
-            return buildTransactionResponse(
-                    existingTransaction.get());
+                TransactionEntry savedEntry = entryRepository.saveAndFlush(entry);
+
+                log.info(
+                                "Withdrawal completed. Transaction ID: {}",
+                                savedTransaction.getId());
+
+                return transactionMapper.toResponse(
+                                savedTransaction,
+                                List.of(savedEntry));
         }
 
-        Account account = lockAccounts(
-                List.of(request.accountId())).get(request.accountId());
+        // ==========================================
+        // Atomic Fund Transfer
+        // ==========================================
 
-        BigDecimal amount = normalizeAmount(
-                request.amount());
+        @Override
+        @Transactional(isolation = Isolation.READ_COMMITTED)
+        public TransactionResponse transfer(
+                        TransferRequest request,
+                        UUID idempotencyKey) {
+                FinovaUserPrincipal principal = currentUserService.requireCustomer();
 
-        BigDecimal balanceBefore = account.getBalance();
+                User initiatingUser = requireInitiatingUser(principal);
 
-        validateSufficientFunds(
-                balanceBefore,
-                amount);
+                validateAccountId(request.sourceAccountId());
+                validateAccountId(request.destinationAccountId());
+                validateAmount(request.amount());
+                validateDescription(request.description());
 
-        BigDecimal balanceAfter = balanceBefore.subtract(amount);
+                if (request.sourceAccountId().equals(
+                                request.destinationAccountId())) {
 
-        Transaction transaction = transactionMapper.toWithdrawalEntity(
-                request,
-                account,
-                referenceGenerator.generateReferenceNumber(),
-                idempotencyKey,
-                requestHash);
+                        throw new BusinessRuleException(
+                                        "Source and destination accounts must be different");
+                }
 
-        Transaction savedTransaction = transactionRepository.saveAndFlush(transaction);
+                validateAccountOwnership(
+                                request.sourceAccountId(),
+                                principal.getCustomerId());
 
-        TransactionEntry entry = transactionMapper.toEntryEntity(
-                savedTransaction,
-                account,
-                EntryType.DEBIT,
-                balanceBefore,
-                balanceAfter);
+                validateAccountOwnership(
+                                request.destinationAccountId(),
+                                principal.getCustomerId());
 
-        account.setBalance(balanceAfter);
+                String requestHash = requestHasher.hashTransfer(request);
 
-        accountRepository.saveAndFlush(account);
+                Optional<Transaction> existingTransaction = idempotencyService.findExistingTransaction(
+                                principal.getUserId(),
+                                idempotencyKey,
+                                requestHash);
 
-        TransactionEntry savedEntry = entryRepository.saveAndFlush(entry);
+                if (existingTransaction.isPresent()) {
+                        return buildTransactionResponse(
+                                        existingTransaction.get());
+                }
 
-        log.info(
-                "Withdrawal completed. Transaction ID: {}",
-                savedTransaction.getId());
+                Map<UUID, Account> accounts = lockAccounts(
+                                List.of(
+                                                request.sourceAccountId(),
+                                                request.destinationAccountId()));
 
-        return transactionMapper.toResponse(
-                savedTransaction,
-                List.of(savedEntry));
-    }
+                Account sourceAccount = accounts.get(request.sourceAccountId());
 
-    // ==========================================
-    // Atomic Fund Transfer
-    // ==========================================
+                Account destinationAccount = accounts.get(request.destinationAccountId());
 
-    @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TransactionResponse transfer(
-            TransferRequest request,
-            UUID idempotencyKey) {
+                BigDecimal amount = normalizeAmount(
+                                request.amount());
 
-        validateAccountId(request.sourceAccountId());
-        validateAccountId(request.destinationAccountId());
-        validateAmount(request.amount());
-        validateDescription(request.description());
+                BigDecimal sourceBalanceBefore = sourceAccount.getBalance();
 
-        if (request.sourceAccountId().equals(
-                request.destinationAccountId())) {
+                BigDecimal destinationBalanceBefore = destinationAccount.getBalance();
 
-            throw new BusinessRuleException(
-                    "Source and destination accounts must be different");
+                validateSufficientFunds(
+                                sourceBalanceBefore,
+                                amount);
+
+                BigDecimal sourceBalanceAfter = sourceBalanceBefore.subtract(amount);
+
+                BigDecimal destinationBalanceAfter = destinationBalanceBefore.add(amount);
+
+                validateMaximumBalance(
+                                destinationBalanceAfter);
+
+                Transaction transaction = transactionMapper.toTransferEntity(
+                                request,
+                                sourceAccount,
+                                destinationAccount,
+                                referenceGenerator.generateReferenceNumber(),
+                                idempotencyKey,
+                                requestHash);
+                transaction.setInitiatedByUser(initiatingUser);
+
+                Transaction savedTransaction = transactionRepository.saveAndFlush(transaction);
+
+                TransactionEntry debitEntry = transactionMapper.toEntryEntity(
+                                savedTransaction,
+                                sourceAccount,
+                                EntryType.DEBIT,
+                                sourceBalanceBefore,
+                                sourceBalanceAfter);
+
+                TransactionEntry creditEntry = transactionMapper.toEntryEntity(
+                                savedTransaction,
+                                destinationAccount,
+                                EntryType.CREDIT,
+                                destinationBalanceBefore,
+                                destinationBalanceAfter);
+
+                sourceAccount.setBalance(
+                                sourceBalanceAfter);
+
+                destinationAccount.setBalance(
+                                destinationBalanceAfter);
+
+                accountRepository.saveAllAndFlush(
+                                List.of(sourceAccount, destinationAccount));
+
+                List<TransactionEntry> savedEntries = entryRepository.saveAllAndFlush(
+                                List.of(debitEntry, creditEntry));
+
+                log.info(
+                                "Transfer completed. Transaction ID: {}",
+                                savedTransaction.getId());
+
+                return transactionMapper.toResponse(
+                                savedTransaction,
+                                savedEntries);
         }
 
-        String requestHash = requestHasher.hashTransfer(request);
+        // ==========================================
+        // Transaction Retrieval
+        // ==========================================
 
-        Optional<Transaction> existingTransaction = idempotencyService.findExistingTransaction(
-                idempotencyKey,
-                requestHash);
+        @Override
+        public TransactionResponse getTransactionById(
+                        UUID id) {
 
-        if (existingTransaction.isPresent()) {
-            return buildTransactionResponse(
-                    existingTransaction.get());
+                Transaction transaction = transactionRepository.findById(id)
+                                .orElseThrow(() -> new ResourceNotFoundException(
+                                                "Transaction not found"));
+
+                return buildTransactionResponse(transaction);
         }
 
-        Map<UUID, Account> accounts = lockAccounts(
-                List.of(
-                        request.sourceAccountId(),
-                        request.destinationAccountId()));
+        @Override
+        public TransactionResponse getTransactionByReference(
+                        String referenceNumber) {
 
-        Account sourceAccount = accounts.get(request.sourceAccountId());
+                if (referenceNumber == null
+                                || !referenceNumber.matches(
+                                                "^TXN[0-9]{12}$")) {
 
-        Account destinationAccount = accounts.get(request.destinationAccountId());
+                        throw new BusinessRuleException(
+                                        "Invalid transaction reference number");
+                }
 
-        BigDecimal amount = normalizeAmount(
-                request.amount());
+                Transaction transaction = transactionRepository.findByReferenceNumber(
+                                referenceNumber).orElseThrow(
+                                                () -> new ResourceNotFoundException(
+                                                                "Transaction not found"));
 
-        BigDecimal sourceBalanceBefore = sourceAccount.getBalance();
-
-        BigDecimal destinationBalanceBefore = destinationAccount.getBalance();
-
-        validateSufficientFunds(
-                sourceBalanceBefore,
-                amount);
-
-        BigDecimal sourceBalanceAfter = sourceBalanceBefore.subtract(amount);
-
-        BigDecimal destinationBalanceAfter = destinationBalanceBefore.add(amount);
-
-        validateMaximumBalance(
-                destinationBalanceAfter);
-
-        Transaction transaction = transactionMapper.toTransferEntity(
-                request,
-                sourceAccount,
-                destinationAccount,
-                referenceGenerator.generateReferenceNumber(),
-                idempotencyKey,
-                requestHash);
-
-        Transaction savedTransaction = transactionRepository.saveAndFlush(transaction);
-
-        TransactionEntry debitEntry = transactionMapper.toEntryEntity(
-                savedTransaction,
-                sourceAccount,
-                EntryType.DEBIT,
-                sourceBalanceBefore,
-                sourceBalanceAfter);
-
-        TransactionEntry creditEntry = transactionMapper.toEntryEntity(
-                savedTransaction,
-                destinationAccount,
-                EntryType.CREDIT,
-                destinationBalanceBefore,
-                destinationBalanceAfter);
-
-        sourceAccount.setBalance(
-                sourceBalanceAfter);
-
-        destinationAccount.setBalance(
-                destinationBalanceAfter);
-
-        accountRepository.saveAllAndFlush(
-                List.of(sourceAccount, destinationAccount));
-
-        List<TransactionEntry> savedEntries = entryRepository.saveAllAndFlush(
-                List.of(debitEntry, creditEntry));
-
-        log.info(
-                "Transfer completed. Transaction ID: {}",
-                savedTransaction.getId());
-
-        return transactionMapper.toResponse(
-                savedTransaction,
-                savedEntries);
-    }
-
-    // ==========================================
-    // Transaction Retrieval
-    // ==========================================
-
-    @Override
-    public TransactionResponse getTransactionById(
-            UUID id) {
-
-        Transaction transaction = transactionRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Transaction not found"));
-
-        return buildTransactionResponse(transaction);
-    }
-
-    @Override
-    public TransactionResponse getTransactionByReference(
-            String referenceNumber) {
-
-        if (referenceNumber == null
-                || !referenceNumber.matches(
-                        "^TXN[0-9]{12}$")) {
-
-            throw new BusinessRuleException(
-                    "Invalid transaction reference number");
+                return buildTransactionResponse(transaction);
         }
 
-        Transaction transaction = transactionRepository.findByReferenceNumber(
-                referenceNumber).orElseThrow(
-                        () -> new ResourceNotFoundException(
-                                "Transaction not found"));
+        // ==========================================
+        // Account Transaction History
+        // ==========================================
 
-        return buildTransactionResponse(transaction);
-    }
+        @Override
+        public Page<TransactionHistoryResponse> getAccountHistory(
+                        UUID accountId,
+                        Instant startDate,
+                        Instant endDate,
+                        TransactionType transactionType,
+                        Pageable pageable) {
 
-    // ==========================================
-    // Account Transaction History
-    // ==========================================
+                validateAccountId(accountId);
 
-    @Override
-    public Page<TransactionHistoryResponse> getAccountHistory(
-            UUID accountId,
-            Instant startDate,
-            Instant endDate,
-            TransactionType transactionType,
-            Pageable pageable) {
+                if (!accountRepository.existsById(accountId)) {
 
-        validateAccountId(accountId);
+                        throw new ResourceNotFoundException(
+                                        "Account not found");
+                }
 
-        if (!accountRepository.existsById(accountId)) {
+                Instant effectiveStartDate = startDate == null
+                                ? Instant.parse("1900-01-01T00:00:00Z")
+                                : startDate;
 
-            throw new ResourceNotFoundException(
-                    "Account not found");
+                Instant effectiveEndDate = endDate == null
+                                ? Instant.parse("9999-12-31T00:00:00Z")
+                                : endDate;
+
+                if (!effectiveStartDate.isBefore(
+                                effectiveEndDate)) {
+
+                        throw new BusinessRuleException(
+                                        "Start date must be before end date");
+                }
+
+                return entryRepository.findAccountHistory(
+                                accountId,
+                                effectiveStartDate,
+                                effectiveEndDate,
+                                transactionType,
+                                pageable).map(transactionMapper::toHistoryResponse);
         }
 
-        Instant effectiveStartDate = startDate == null
-                ? Instant.parse("1900-01-01T00:00:00Z")
-                : startDate;
+        // ==========================================
+        // Database Locking
+        // ==========================================
 
-        Instant effectiveEndDate = endDate == null
-                ? Instant.parse("9999-12-31T00:00:00Z")
-                : endDate;
+        private Map<UUID, Account> lockAccounts(
+                        List<UUID> accountIds) {
 
-        if (!effectiveStartDate.isBefore(
-                effectiveEndDate)) {
+                List<UUID> sortedAccountIds = accountIds.stream()
+                                .distinct()
+                                .sorted()
+                                .toList();
 
-            throw new BusinessRuleException(
-                    "Start date must be before end date");
+                Map<UUID, UUID> accountCustomerIds = new HashMap<>();
+
+                for (UUID accountId : sortedAccountIds) {
+
+                        UUID customerId = accountRepository
+                                        .findCustomerIdByAccountId(accountId)
+                                        .orElseThrow(() -> new ResourceNotFoundException(
+                                                        "Account not found"));
+
+                        accountCustomerIds.put(
+                                        accountId,
+                                        customerId);
+                }
+
+                List<UUID> sortedCustomerIds = accountCustomerIds.values()
+                                .stream()
+                                .distinct()
+                                .sorted()
+                                .toList();
+
+                // Acquire customer locks first.
+
+                for (UUID customerId : sortedCustomerIds) {
+
+                        Customer customer = customerRepository.findByIdForShare(
+                                        customerId).orElseThrow(
+                                                        () -> new ResourceNotFoundException(
+                                                                        "Customer not found"));
+
+                        if (customer.getStatus() != CustomerStatus.ACTIVE) {
+
+                                throw new BusinessRuleException(
+                                                "Only active customers can perform transactions");
+                        }
+                }
+
+                // Acquire account locks in consistent order.
+
+                Map<UUID, Account> lockedAccounts = new HashMap<>();
+
+                for (UUID accountId : sortedAccountIds) {
+
+                        Account account = accountRepository.findByIdForUpdate(
+                                        accountId).orElseThrow(
+                                                        () -> new ResourceNotFoundException(
+                                                                        "Account not found"));
+
+                        if (account.getStatus() != AccountStatus.ACTIVE) {
+
+                                throw new BusinessRuleException(
+                                                "Only active accounts can perform transactions");
+                        }
+
+                        if (!"USD".equals(account.getCurrency())) {
+
+                                throw new BusinessRuleException(
+                                                "Only USD transactions are supported");
+                        }
+
+                        lockedAccounts.put(accountId, account);
+                }
+
+                return lockedAccounts;
         }
 
-        return entryRepository.findAccountHistory(
-                accountId,
-                effectiveStartDate,
-                effectiveEndDate,
-                transactionType,
-                pageable).map(transactionMapper::toHistoryResponse);
-    }
+        // ==========================================
+        // Response Mapping
+        // ==========================================
 
-    // ==========================================
-    // Database Locking
-    // ==========================================
+        private TransactionResponse buildTransactionResponse(
+                        Transaction transaction) {
 
-    private Map<UUID, Account> lockAccounts(
-            List<UUID> accountIds) {
+                List<TransactionEntry> entries = entryRepository
+                                .findByTransaction_IdOrderByEntryTypeDesc(
+                                                transaction.getId());
 
-        List<UUID> sortedAccountIds = accountIds.stream()
-                .distinct()
-                .sorted()
-                .toList();
-
-        Map<UUID, UUID> accountCustomerIds = new HashMap<>();
-
-        for (UUID accountId : sortedAccountIds) {
-
-            UUID customerId = accountRepository
-                    .findCustomerIdByAccountId(accountId)
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Account not found"));
-
-            accountCustomerIds.put(
-                    accountId,
-                    customerId);
+                return transactionMapper.toResponse(
+                                transaction,
+                                entries);
         }
 
-        List<UUID> sortedCustomerIds = accountCustomerIds.values()
-                .stream()
-                .distinct()
-                .sorted()
-                .toList();
+        // ==========================================
+        // Business Rule Validation
+        // ==========================================
 
-        // Acquire customer locks first.
+        private void validateAccountId(UUID accountId) {
 
-        for (UUID customerId : sortedCustomerIds) {
+                if (accountId == null) {
 
-            Customer customer = customerRepository.findByIdForShare(
-                    customerId).orElseThrow(
-                            () -> new ResourceNotFoundException(
-                                    "Customer not found"));
-
-            if (customer.getStatus() != CustomerStatus.ACTIVE) {
-
-                throw new BusinessRuleException(
-                        "Only active customers can perform transactions");
-            }
+                        throw new BusinessRuleException(
+                                        "Account ID is required");
+                }
         }
 
-        // Acquire account locks in consistent order.
+        private void validateAmount(BigDecimal amount) {
 
-        Map<UUID, Account> lockedAccounts = new HashMap<>();
+                if (amount == null) {
 
-        for (UUID accountId : sortedAccountIds) {
+                        throw new BusinessRuleException(
+                                        "Amount is required");
+                }
 
-            Account account = accountRepository.findByIdForUpdate(
-                    accountId).orElseThrow(
-                            () -> new ResourceNotFoundException(
-                                    "Account not found"));
+                if (amount.compareTo(BigDecimal.ZERO) <= 0) {
 
-            if (account.getStatus() != AccountStatus.ACTIVE) {
+                        throw new BusinessRuleException(
+                                        "Amount must be greater than zero");
+                }
 
-                throw new BusinessRuleException(
-                        "Only active accounts can perform transactions");
-            }
+                if (amount.scale() > 2) {
 
-            if (!"USD".equals(account.getCurrency())) {
+                        throw new BusinessRuleException(
+                                        "Amount must not exceed two decimal places");
+                }
 
-                throw new BusinessRuleException(
-                        "Only USD transactions are supported");
-            }
+                if (amount.compareTo(MAX_AMOUNT) > 0) {
 
-            lockedAccounts.put(accountId, account);
+                        throw new BusinessRuleException(
+                                        "Amount exceeds the maximum supported value");
+                }
         }
 
-        return lockedAccounts;
-    }
+        private void validateDescription(String description) {
 
-    // ==========================================
-    // Response Mapping
-    // ==========================================
+                if (description != null
+                                && description.length() > 255) {
 
-    private TransactionResponse buildTransactionResponse(
-            Transaction transaction) {
-
-        List<TransactionEntry> entries = entryRepository
-                .findByTransaction_IdOrderByEntryTypeDesc(
-                        transaction.getId());
-
-        return transactionMapper.toResponse(
-                transaction,
-                entries);
-    }
-
-    // ==========================================
-    // Business Rule Validation
-    // ==========================================
-
-    private void validateAccountId(UUID accountId) {
-
-        if (accountId == null) {
-
-            throw new BusinessRuleException(
-                    "Account ID is required");
-        }
-    }
-
-    private void validateAmount(BigDecimal amount) {
-
-        if (amount == null) {
-
-            throw new BusinessRuleException(
-                    "Amount is required");
+                        throw new BusinessRuleException(
+                                        "Description must not exceed 255 characters");
+                }
         }
 
-        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+        private BigDecimal normalizeAmount(
+                        BigDecimal amount) {
 
-            throw new BusinessRuleException(
-                    "Amount must be greater than zero");
+                return amount.setScale(
+                                2,
+                                RoundingMode.UNNECESSARY);
         }
 
-        if (amount.scale() > 2) {
+        private void validateSufficientFunds(
+                        BigDecimal balance,
+                        BigDecimal amount) {
 
-            throw new BusinessRuleException(
-                    "Amount must not exceed two decimal places");
+                if (balance.compareTo(amount) < 0) {
+
+                        throw new BusinessRuleException(
+                                        "Insufficient funds");
+                }
         }
 
-        if (amount.compareTo(MAX_AMOUNT) > 0) {
+        private void validateMaximumBalance(
+                        BigDecimal balance) {
 
-            throw new BusinessRuleException(
-                    "Amount exceeds the maximum supported value");
+                if (balance.compareTo(MAX_AMOUNT) > 0) {
+
+                        throw new BusinessRuleException(
+                                        "Resulting balance exceeds the maximum supported value");
+                }
         }
-    }
 
-    private void validateDescription(String description) {
+        private void validateAccountOwnership(
+                        UUID accountId,
+                        UUID customerId) {
 
-        if (description != null
-                && description.length() > 255) {
+                boolean owned = accountId != null
+                                && customerId != null
+                                && accountRepository
+                                                .findCustomerIdByAccountId(accountId)
+                                                .map(customerId::equals)
+                                                .orElse(false);
 
-            throw new BusinessRuleException(
-                    "Description must not exceed 255 characters");
+                if (!owned) {
+
+                        throw new AccessDeniedException(
+                                        "You do not have permission to access this account");
+                }
         }
-    }
 
-    private BigDecimal normalizeAmount(
-            BigDecimal amount) {
+        private User requireInitiatingUser(
+                        FinovaUserPrincipal principal) {
 
-        return amount.setScale(
-                2,
-                RoundingMode.UNNECESSARY);
-    }
+                User user = userRepository
+                                .findByIdForUpdate(principal.getUserId())
+                                .orElseThrow(() -> new AccessDeniedException(
+                                                "Authenticated user not found"));
 
-    private void validateSufficientFunds(
-            BigDecimal balance,
-            BigDecimal amount) {
+                if (!user.isEnabled()
+                                || !user.isAccountNonLocked()
+                                || user.getCustomer() == null
+                                || !principal.getCustomerId().equals(
+                                                user.getCustomer().getId())) {
 
-        if (balance.compareTo(amount) < 0) {
+                        throw new AccessDeniedException(
+                                        "Customer access is required");
+                }
 
-            throw new BusinessRuleException(
-                    "Insufficient funds");
+                return user;
         }
-    }
-
-    private void validateMaximumBalance(
-            BigDecimal balance) {
-
-        if (balance.compareTo(MAX_AMOUNT) > 0) {
-
-            throw new BusinessRuleException(
-                    "Resulting balance exceeds the maximum supported value");
-        }
-    }
 }

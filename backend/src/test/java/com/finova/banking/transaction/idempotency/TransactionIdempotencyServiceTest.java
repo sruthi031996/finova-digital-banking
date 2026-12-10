@@ -2,7 +2,7 @@ package com.finova.banking.transaction.idempotency;
 
 import com.finova.banking.common.exception.BusinessRuleException;
 import com.finova.banking.common.exception.DuplicateResourceException;
-
+import com.finova.banking.security.entity.User;
 import com.finova.banking.transaction.entity.Transaction;
 import com.finova.banking.transaction.repository.TransactionRepository;
 
@@ -22,174 +22,307 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
-import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class TransactionIdempotencyServiceTest {
 
-    @Mock
-    private TransactionRepository transactionRepository;
+        @Mock
+        private TransactionRepository transactionRepository;
 
-    @Mock
-    private IdempotencyLockManager lockManager;
+        @Mock
+        private IdempotencyLockManager lockManager;
 
-    private TransactionIdempotencyService service;
+        private TransactionIdempotencyService service;
 
-    private static final UUID IDEMPOTENCY_KEY = UUID.fromString(
-            "55555555-5555-5555-5555-555555555555");
+        private static final UUID USER_ID = UUID.fromString(
+                        "aaaaaaaa-aaaa-aaaa-bbbb-bbbbbbbbbbbb");
 
-    private static final String REQUEST_HASH = "a".repeat(64);
+        private static final UUID OTHER_USER_ID = UUID.fromString(
+                        "cccccccc-cccc-cccc-dddd-dddddddddddd");
 
-    @BeforeEach
-    void setUp() {
+        private static final UUID IDEMPOTENCY_KEY = UUID.fromString(
+                        "55555555-5555-5555-5555-555555555555");
 
-        service = new TransactionIdempotencyService(
-                transactionRepository,
-                lockManager);
-    }
+        private static final String REQUEST_HASH = "a".repeat(64);
 
-    @Test
-    void shouldReturnEmptyForNewIdempotencyKey() {
+        @BeforeEach
+        void setUp() {
 
-        when(transactionRepository.findByIdempotencyKey(
-                IDEMPOTENCY_KEY)).thenReturn(Optional.empty());
+                service = new TransactionIdempotencyService(
+                                transactionRepository,
+                                lockManager);
+        }
 
-        Optional<Transaction> result = service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                REQUEST_HASH);
+        @Test
+        void shouldReturnEmptyForNewIdempotencyKey() {
 
-        assertThat(result).isEmpty();
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.empty());
 
-        verify(lockManager).acquireLock(IDEMPOTENCY_KEY);
-    }
+                Optional<Transaction> result = service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH);
 
-    @Test
-    void shouldReturnOriginalTransactionForMatchingHash() {
+                assertThat(result).isEmpty();
 
-        Transaction transaction = createTransaction(REQUEST_HASH);
+                verify(lockManager).acquireLock(
+                                USER_ID, IDEMPOTENCY_KEY);
+        }
 
-        when(transactionRepository.findByIdempotencyKey(
-                IDEMPOTENCY_KEY)).thenReturn(Optional.of(transaction));
+        @Test
+        void shouldReturnOriginalTransactionForMatchingHash() {
 
-        Optional<Transaction> result = service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                REQUEST_HASH);
+                Transaction transaction = createTransaction(USER_ID, REQUEST_HASH);
 
-        assertThat(result).containsSame(transaction);
-    }
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.of(transaction));
 
-    @Test
-    void shouldRejectSameKeyWithDifferentHash() {
+                Optional<Transaction> result = service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH);
 
-        Transaction transaction = createTransaction("b".repeat(64));
+                assertThat(result).containsSame(transaction);
+        }
 
-        when(transactionRepository.findByIdempotencyKey(
-                IDEMPOTENCY_KEY)).thenReturn(Optional.of(transaction));
+        @Test
+        void shouldRejectSameKeyWithDifferentHash() {
 
-        assertThatThrownBy(() -> service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                REQUEST_HASH))
-                .isInstanceOf(DuplicateResourceException.class)
-                .hasMessage(
-                        "Idempotency key has already been used with a different request");
-    }
+                Transaction transaction = createTransaction(USER_ID, "b".repeat(64));
 
-    @Test
-    void shouldAcquireLockBeforeQueryingRepository() {
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.of(transaction));
 
-        when(transactionRepository.findByIdempotencyKey(
-                IDEMPOTENCY_KEY)).thenReturn(Optional.empty());
+                assertThatThrownBy(() -> service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH))
+                                .isInstanceOf(DuplicateResourceException.class)
+                                .hasMessage(
+                                                "Idempotency key has already been used "
+                                                                + "with a different request");
+        }
 
-        service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                REQUEST_HASH);
+        @Test
+        void shouldAcquireLockBeforeQueryingRepository() {
 
-        InOrder order = inOrder(
-                lockManager,
-                transactionRepository);
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.empty());
 
-        order.verify(lockManager)
-                .acquireLock(IDEMPOTENCY_KEY);
+                service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH);
 
-        order.verify(transactionRepository)
-                .findByIdempotencyKey(IDEMPOTENCY_KEY);
-    }
+                InOrder order = inOrder(
+                                lockManager,
+                                transactionRepository);
 
-    @Test
-    void shouldRejectNullIdempotencyKey() {
+                order.verify(lockManager)
+                                .acquireLock(USER_ID, IDEMPOTENCY_KEY);
 
-        assertThatThrownBy(() -> service.findExistingTransaction(
-                null,
-                REQUEST_HASH))
-                .isInstanceOf(BusinessRuleException.class)
-                .hasMessage("Idempotency key is required");
+                order.verify(transactionRepository)
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY);
+        }
 
-        verifyNoInteractions(
-                lockManager,
-                transactionRepository);
-    }
+        @Test
+        void shouldAllowDifferentUsersToReuseSameKey() {
 
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = {
-            "invalid",
-            "123",
-            "not-a-valid-sha256-hash"
-    })
-    void shouldRejectInvalidRequestHash(String hash) {
+                Transaction firstTransaction = createTransaction(USER_ID, REQUEST_HASH);
 
-        assertThatThrownBy(() -> service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                hash))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Invalid transaction request hash");
+                String otherHash = "b".repeat(64);
 
-        verifyNoInteractions(
-                lockManager,
-                transactionRepository);
-    }
+                Transaction secondTransaction = createTransaction(OTHER_USER_ID, otherHash);
 
-    @Test
-    void shouldRejectUppercaseHash() {
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.of(firstTransaction));
 
-        assertThatThrownBy(() -> service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                "A".repeat(64))).isInstanceOf(IllegalArgumentException.class);
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                OTHER_USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.of(secondTransaction));
 
-        verifyNoInteractions(
-                lockManager,
-                transactionRepository);
-    }
+                Optional<Transaction> firstResult = service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH);
 
-    @Test
-    void shouldNotQueryRepositoryWhenLockAcquisitionFails() {
+                Optional<Transaction> secondResult = service.findExistingTransaction(
+                                OTHER_USER_ID,
+                                IDEMPOTENCY_KEY,
+                                otherHash);
 
-        doThrow(new IllegalStateException("Lock failed"))
-                .when(lockManager)
-                .acquireLock(IDEMPOTENCY_KEY);
+                assertThat(firstResult)
+                                .containsSame(firstTransaction);
 
-        assertThatThrownBy(() -> service.findExistingTransaction(
-                IDEMPOTENCY_KEY,
-                REQUEST_HASH))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Lock failed");
+                assertThat(secondResult)
+                                .containsSame(secondTransaction);
 
-        verifyNoInteractions(transactionRepository);
-    }
+                assertThat(firstResult.orElseThrow().getId())
+                                .isNotEqualTo(
+                                                secondResult.orElseThrow().getId());
 
-    private Transaction createTransaction(String hash) {
+                verify(lockManager).acquireLock(
+                                USER_ID, IDEMPOTENCY_KEY);
 
-        Transaction transaction = new Transaction();
+                verify(lockManager).acquireLock(
+                                OTHER_USER_ID, IDEMPOTENCY_KEY);
+        }
 
-        transaction.setId(UUID.randomUUID());
-        transaction.setIdempotencyKey(IDEMPOTENCY_KEY);
-        transaction.setRequestHash(hash);
+        @Test
+        void shouldNotReplayAnotherUsersTransaction() {
 
-        return transaction;
-    }
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                OTHER_USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.empty());
+
+                Optional<Transaction> result = service.findExistingTransaction(
+                                OTHER_USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH);
+
+                assertThat(result).isEmpty();
+
+                verify(transactionRepository)
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                OTHER_USER_ID, IDEMPOTENCY_KEY);
+
+                verifyNoMoreInteractions(transactionRepository);
+        }
+
+        @Test
+        void shouldNotSearchLegacyTransactions() {
+
+                when(transactionRepository
+                                .findByInitiatedByUser_IdAndIdempotencyKey(
+                                                USER_ID, IDEMPOTENCY_KEY))
+                                .thenReturn(Optional.empty());
+
+                Optional<Transaction> result = service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH);
+
+                assertThat(result).isEmpty();
+
+                verify(transactionRepository, never())
+                                .findByInitiatedByUserIsNullAndIdempotencyKey(
+                                                IDEMPOTENCY_KEY);
+        }
+
+        @Test
+        void shouldRejectNullUserId() {
+
+                assertThatThrownBy(() -> service.findExistingTransaction(
+                                null,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH))
+                                .isInstanceOf(BusinessRuleException.class)
+                                .hasMessage("User ID is required");
+
+                verifyNoInteractions(
+                                lockManager,
+                                transactionRepository);
+        }
+
+        @Test
+        void shouldRejectNullIdempotencyKey() {
+
+                assertThatThrownBy(() -> service.findExistingTransaction(
+                                USER_ID,
+                                null,
+                                REQUEST_HASH))
+                                .isInstanceOf(BusinessRuleException.class)
+                                .hasMessage("Idempotency key is required");
+
+                verifyNoInteractions(
+                                lockManager,
+                                transactionRepository);
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {
+                        "invalid",
+                        "123",
+                        "not-a-valid-sha256-hash"
+        })
+        void shouldRejectInvalidRequestHash(String hash) {
+
+                assertThatThrownBy(() -> service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                hash))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessage(
+                                                "Invalid transaction request hash");
+
+                verifyNoInteractions(
+                                lockManager,
+                                transactionRepository);
+        }
+
+        @Test
+        void shouldRejectUppercaseHash() {
+
+                assertThatThrownBy(() -> service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                "A".repeat(64)))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessage(
+                                                "Invalid transaction request hash");
+
+                verifyNoInteractions(
+                                lockManager,
+                                transactionRepository);
+        }
+
+        @Test
+        void shouldNotQueryRepositoryWhenLockAcquisitionFails() {
+
+                doThrow(new IllegalStateException("Lock failed"))
+                                .when(lockManager)
+                                .acquireLock(USER_ID, IDEMPOTENCY_KEY);
+
+                assertThatThrownBy(() -> service.findExistingTransaction(
+                                USER_ID,
+                                IDEMPOTENCY_KEY,
+                                REQUEST_HASH))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessage("Lock failed");
+
+                verifyNoInteractions(transactionRepository);
+        }
+
+        private Transaction createTransaction(
+                        UUID userId,
+                        String hash) {
+
+                User user = new User();
+                user.setId(userId);
+
+                Transaction transaction = new Transaction();
+
+                transaction.setId(UUID.randomUUID());
+                transaction.setInitiatedByUser(user);
+                transaction.setIdempotencyKey(IDEMPOTENCY_KEY);
+                transaction.setRequestHash(hash);
+
+                return transaction;
+        }
 }

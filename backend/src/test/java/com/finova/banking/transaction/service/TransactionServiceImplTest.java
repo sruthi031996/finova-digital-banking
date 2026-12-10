@@ -13,6 +13,12 @@ import com.finova.banking.common.exception.BusinessRuleException;
 import com.finova.banking.common.exception.DuplicateResourceException;
 import com.finova.banking.common.exception.ResourceNotFoundException;
 
+import com.finova.banking.security.entity.User;
+import com.finova.banking.security.principal.FinovaUserPrincipal;
+import com.finova.banking.security.repository.UserRepository;
+import com.finova.banking.security.service.CurrentUserService;
+import org.springframework.security.access.AccessDeniedException;
+
 import com.finova.banking.transaction.dto.*;
 import com.finova.banking.transaction.entity.*;
 import com.finova.banking.transaction.generator.TransactionReferenceGenerator;
@@ -74,6 +80,19 @@ class TransactionServiceImplTest {
     @Mock
     private TransactionIdempotencyService idempotencyService;
 
+    @Mock
+    private CurrentUserService currentUserService;
+
+    @Mock
+    private UserRepository userRepository;
+
+    private User initiatingUser;
+
+    private static final UUID USER_ID = UUID.fromString(
+            "66666666-6666-6666-6666-666666666666");
+    private static final UUID OTHER_CUSTOMER_ID = UUID.fromString(
+            "77777777-7777-7777-7777-777777777777");
+
     private TransactionServiceImpl transactionService;
 
     private TransactionMapper mapper;
@@ -120,11 +139,31 @@ class TransactionServiceImplTest {
                 mapper,
                 referenceGenerator,
                 hasher,
-                idempotencyService);
+                idempotencyService,
+                currentUserService,
+                userRepository);
 
         customer = new Customer();
         customer.setId(CUSTOMER_ID);
         customer.setStatus(CustomerStatus.ACTIVE);
+
+        initiatingUser = new User();
+        initiatingUser.setId(USER_ID);
+        initiatingUser.setCustomer(customer);
+        initiatingUser.setEnabled(true);
+        initiatingUser.setAccountNonLocked(true);
+
+        FinovaUserPrincipal principal = mock(FinovaUserPrincipal.class);
+        // Shared fixtures are optional for read-only and early-validation tests.
+        lenient().when(principal.getUserId()).thenReturn(USER_ID);
+        lenient().when(principal.getCustomerId()).thenReturn(CUSTOMER_ID);
+        lenient().when(currentUserService.requireCustomer()).thenReturn(principal);
+        lenient().when(userRepository.findByIdForUpdate(USER_ID))
+                .thenReturn(Optional.of(initiatingUser));
+        lenient().when(accountRepository.findCustomerIdByAccountId(SOURCE_ID))
+                .thenReturn(Optional.of(CUSTOMER_ID));
+        lenient().when(accountRepository.findCustomerIdByAccountId(DESTINATION_ID))
+                .thenReturn(Optional.of(CUSTOMER_ID));
 
         sourceAccount = createAccount(
                 SOURCE_ID,
@@ -212,17 +251,16 @@ class TransactionServiceImplTest {
     @Test
     void shouldRejectDepositIntoUnknownAccount() {
 
-        stubNewRequest();
-
         when(accountRepository.findCustomerIdByAccountId(
                 SOURCE_ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> transactionService.deposit(
                 depositRequest("100.00"),
                 IDEMPOTENCY_KEY))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessage("Account not found");
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessage("You do not have permission to access this account");
 
+        verifyNoInteractions(idempotencyService);
         verifyNoInteractions(
                 transactionRepository,
                 entryRepository,
@@ -563,7 +601,8 @@ class TransactionServiceImplTest {
 
         order.verify(idempotencyService)
                 .findExistingTransaction(
-                        eq(IDEMPOTENCY_KEY),
+                        eq(USER_ID),
+                eq(IDEMPOTENCY_KEY),
                         anyString());
 
         order.verify(customerRepository)
@@ -619,10 +658,11 @@ class TransactionServiceImplTest {
                 .isEqualByComparingTo("1100.00");
 
         verifyNoInteractions(
-                accountRepository,
                 customerRepository,
                 transactionRepository,
                 referenceGenerator);
+        verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
+        verify(accountRepository, never()).saveAndFlush(any(Account.class));
     }
 
     @Test
@@ -656,9 +696,10 @@ class TransactionServiceImplTest {
                 .isEqualTo(TRANSACTION_ID);
 
         verifyNoInteractions(
-                accountRepository,
                 transactionRepository,
                 referenceGenerator);
+        verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
+        verify(accountRepository, never()).saveAndFlush(any(Account.class));
     }
 
     @Test
@@ -705,15 +746,17 @@ class TransactionServiceImplTest {
                 .hasSize(2);
 
         verifyNoInteractions(
-                accountRepository,
                 transactionRepository,
                 referenceGenerator);
+        verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
+        verify(accountRepository, never()).saveAndFlush(any(Account.class));
     }
 
     @Test
     void shouldRejectConflictingIdempotencyRequest() {
 
         when(idempotencyService.findExistingTransaction(
+                eq(USER_ID),
                 eq(IDEMPOTENCY_KEY),
                 anyString())).thenThrow(
                         new DuplicateResourceException(
@@ -724,9 +767,10 @@ class TransactionServiceImplTest {
                 IDEMPOTENCY_KEY)).isInstanceOf(DuplicateResourceException.class);
 
         verifyNoInteractions(
-                accountRepository,
                 transactionRepository,
                 referenceGenerator);
+        verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
+        verify(accountRepository, never()).saveAndFlush(any(Account.class));
     }
 
     // ==========================================
@@ -1078,6 +1122,95 @@ class TransactionServiceImplTest {
     }
 
     // ==========================================
+    // Ownership and authentication tests
+    // ==========================================
+
+    @Test
+    void shouldRejectDepositIntoAnotherCustomersAccount() {
+        when(accountRepository.findCustomerIdByAccountId(SOURCE_ID))
+                .thenReturn(Optional.of(OTHER_CUSTOMER_ID));
+        assertThatThrownBy(() -> transactionService.deposit(
+                depositRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectWithdrawalFromAnotherCustomersAccount() {
+        when(accountRepository.findCustomerIdByAccountId(SOURCE_ID))
+                .thenReturn(Optional.of(OTHER_CUSTOMER_ID));
+        assertThatThrownBy(() -> transactionService.withdraw(
+                withdrawalRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectTransferFromAnotherCustomersAccount() {
+        when(accountRepository.findCustomerIdByAccountId(SOURCE_ID))
+                .thenReturn(Optional.of(OTHER_CUSTOMER_ID));
+        assertThatThrownBy(() -> transactionService.transfer(
+                transferRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectTransferToAnotherCustomersAccount() {
+        when(accountRepository.findCustomerIdByAccountId(DESTINATION_ID))
+                .thenReturn(Optional.of(OTHER_CUSTOMER_ID));
+        assertThatThrownBy(() -> transactionService.transfer(
+                transferRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectDisabledInitiatingUser() {
+        initiatingUser.setEnabled(false);
+        assertThatThrownBy(() -> transactionService.deposit(
+                depositRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectLockedInitiatingUser() {
+        initiatingUser.setAccountNonLocked(false);
+        assertThatThrownBy(() -> transactionService.deposit(
+                depositRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectMissingInitiatingUser() {
+        when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> transactionService.deposit(
+                depositRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    @Test
+    void shouldRejectUnauthenticatedFinancialOperation() {
+        when(currentUserService.requireCustomer())
+                .thenThrow(new AccessDeniedException("Authentication required"));
+        assertThatThrownBy(() -> transactionService.deposit(
+                depositRequest("100.00"), IDEMPOTENCY_KEY))
+                .isInstanceOf(AccessDeniedException.class);
+        assertNoFinancialWrites();
+    }
+
+    private void assertNoFinancialWrites() {
+        verifyNoInteractions(idempotencyService, transactionRepository,
+                entryRepository, referenceGenerator);
+        verify(accountRepository, never()).saveAndFlush(any(Account.class));
+        assertThat(sourceAccount.getBalance()).isEqualByComparingTo("1000.00");
+        assertThat(destinationAccount.getBalance()).isEqualByComparingTo("500.00");
+    }
+
+    // ==========================================
     // Test Helper Methods
     // ==========================================
 
@@ -1132,6 +1265,7 @@ class TransactionServiceImplTest {
     private void stubNewRequest() {
 
         when(idempotencyService.findExistingTransaction(
+                eq(USER_ID),
                 eq(IDEMPOTENCY_KEY),
                 anyString())).thenReturn(Optional.empty());
     }
@@ -1162,6 +1296,7 @@ class TransactionServiceImplTest {
 
                     Transaction transaction = invocation.getArgument(0);
 
+                    assertThat(transaction.getInitiatedByUser()).isSameAs(initiatingUser);
                     transaction.setId(TRANSACTION_ID);
 
                     return transaction;
@@ -1198,7 +1333,9 @@ class TransactionServiceImplTest {
             Transaction transaction,
             List<TransactionEntry> entries) {
 
+        transaction.setInitiatedByUser(initiatingUser);
         when(idempotencyService.findExistingTransaction(
+                eq(USER_ID),
                 eq(IDEMPOTENCY_KEY),
                 eq(transaction.getRequestHash()))).thenReturn(Optional.of(transaction));
 

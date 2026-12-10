@@ -19,6 +19,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.finova.banking.security.exception.InvalidCredentialsException;
+import com.finova.banking.security.exception.InvalidRefreshTokenException;
+import org.springframework.security.access.AccessDeniedException;
 
 @Slf4j
 @RestControllerAdvice
@@ -168,6 +171,48 @@ public class GlobalExceptionHandler {
                 "INTERNAL_SERVER_ERROR",
                 "An unexpected error occurred",
                 request);
+    }
+
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<com.finova.banking.common.response.ErrorResponse> handleInvalidCredentials(
+            InvalidCredentialsException ex,
+            HttpServletRequest request) {
+
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(
+                        com.finova.banking.common.response.ErrorResponse.of(
+                                401,
+                                "INVALID_CREDENTIALS",
+                                "Invalid email or password",
+                                request.getRequestURI()));
+    }
+
+    @ExceptionHandler(InvalidRefreshTokenException.class)
+    public ResponseEntity<com.finova.banking.common.response.ErrorResponse> handleInvalidRefreshToken(
+            InvalidRefreshTokenException ex,
+            HttpServletRequest request) {
+
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(
+                        com.finova.banking.common.response.ErrorResponse.of(
+                                401,
+                                "INVALID_REFRESH_TOKEN",
+                                "Invalid or expired refresh token",
+                                request.getRequestURI()));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<com.finova.banking.common.response.ErrorResponse> handleAccessDenied(
+            AccessDeniedException ex,
+            HttpServletRequest request) {
+
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(
+                        com.finova.banking.common.response.ErrorResponse.of(
+                                403,
+                                "ACCESS_DENIED",
+                                "You do not have permission to access this resource",
+                                request.getRequestURI()));
     }
 
     private ResponseEntity<com.finova.banking.common.response.ErrorResponse> buildResponse(
