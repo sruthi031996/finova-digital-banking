@@ -103,6 +103,8 @@ Finova follows a modular monolith architecture with clear separation of concerns
 
 ### Automated Testing and Quality
 
+#### Backend Testing
+
 - JUnit 5
 - Mockito
 - Spring MockMvc
@@ -112,6 +114,37 @@ Finova follows a modular monolith architecture with clear separation of concerns
 - JaCoCo code coverage
 - Multithreaded concurrency testing
 - Database fault injection and rollback validation
+
+#### Frontend Testing
+
+- Vitest
+- React Testing Library
+- User interaction and component testing
+- API request and response validation
+- Role-based authorization testing
+- Transaction idempotency and retry validation
+- Form validation and error handling
+- V8 code coverage
+
+#### Test Coverage
+
+| Testing Layer | Passing Tests | Line Coverage |
+| ------------- | ------------: | ------------: |
+| Backend       |           874 |        95.96% |
+| Frontend      |            48 |        86.39% |
+| **Total**     |       **922** |               |
+
+#### Continuous Integration
+
+GitHub Actions executes independent backend and frontend validation pipelines:
+
+- Backend unit and integration testing against PostgreSQL
+- Frontend component and workflow testing
+- JaCoCo and Vitest coverage reporting
+- ESLint static analysis
+- Automated coverage quality gates
+- Production build verification
+- Automated test report and build artifact publishing
 
 ### Backend Code Coverage
 

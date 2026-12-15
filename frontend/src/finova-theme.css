@@ -1,0 +1,17 @@
+:root {
+  --background: #f8fafc;
+  --foreground: #102b46;
+  --primary: #102b46;
+  --primary-foreground: #ffffff;
+  --card: #ffffff;
+  --card-foreground: #102b46;
+  --muted: #edf2f6;
+  --muted-foreground: #526477;
+  --accent: #e0f2f1;
+  --accent-foreground: #115e59;
+  --border: #d6e0e8;
+  --input: #cbd5e1;
+  --ring: #0f766e;
+  --chart-1: #0f766e;
+  --chart-2: #102b46;
+}
