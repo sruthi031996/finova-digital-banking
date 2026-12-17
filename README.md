@@ -753,6 +753,16 @@ cd backend
 ./mvnw clean verify
 ```
 
+### Redis Caching and Resilience
+
+- Integrated Redis 8 with Spring Boot Cache for customer profile caching.
+- Implemented cache-aside caching with JSON serialization and a 60-second TTL.
+- Implemented transaction-aware cache invalidation following successful database updates.
+- Designed graceful degradation to PostgreSQL during Redis outages.
+- Implemented failure-tolerant cache operations to protect database transaction outcomes.
+- Automated cache hit, miss, expiration, invalidation, rollback, outage recovery and authorization testing using JUnit and Testcontainers.
+- Maintained PostgreSQL as the authoritative data source for financial transactions and authorization decisions.
+
 Coverage report: `backend/target/site/jacoco/index.html`
 
 ### Known Limitations

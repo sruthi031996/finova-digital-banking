@@ -1,4 +1,3 @@
-
 package com.finova.banking.customer.service;
 
 import com.finova.banking.customer.dto.CreateCustomerRequest;
@@ -15,6 +14,10 @@ import com.finova.banking.common.exception.BusinessRuleException;
 import com.finova.banking.common.exception.DuplicateResourceException;
 import com.finova.banking.common.exception.ResourceNotFoundException;
 import com.finova.banking.common.exception.VersionConflictException;
+
+import com.finova.banking.common.cache.RedisCacheConfig;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.CacheEvict;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -66,6 +69,7 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
+    @Cacheable(cacheNames = RedisCacheConfig.CUSTOMER_PROFILES, key = "#id.toString()")
     public CustomerResponse getCustomerById(UUID id) {
 
         Customer customer = findCustomerOrThrow(id);
@@ -109,6 +113,7 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
+    @CacheEvict(cacheNames = RedisCacheConfig.CUSTOMER_PROFILES, key = "#id.toString()")
     public CustomerResponse updateCustomer(
             UUID id,
             UpdateCustomerRequest request) {
@@ -141,6 +146,7 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
+    @CacheEvict(cacheNames = RedisCacheConfig.CUSTOMER_PROFILES, key = "#id.toString()")
     public CustomerResponse updateCustomerStatus(
             UUID id,
             UpdateCustomerStatusRequest request) {
