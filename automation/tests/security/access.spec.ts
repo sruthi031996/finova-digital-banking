@@ -1,0 +1,3 @@
+import {test,expect,apiUrl,headers,createCustomer,deposit} from '../../fixtures/banking';
+test('anonymous account access rejected',async({request})=>{expect((await request.get(`${apiUrl}/accounts`)).status()).toBe(401);});
+test('customer cannot access another customer account or staff list',async({request,customer,banker})=>{const other=await createCustomer(request,banker);expect((await request.get(`${apiUrl}/accounts/${other.checking}`,{headers:headers(customer.token)})).status()).toBe(403);expect((await request.get(`${apiUrl}/accounts`,{headers:headers(customer.token)})).status()).toBe(403);expect((await deposit(request,{...customer,checking:other.checking},10)).status()).toBe(403);});

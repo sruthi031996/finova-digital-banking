@@ -104,7 +104,9 @@ public class SecurityConfig {
                                 "/api/v1/auth/change-password",
                                 "/api/v1/customers/**",
                                 "/api/v1/accounts/**",
-                                "/api/v1/transactions/**")
+                                "/api/v1/transactions/**",
+                                "/api/v1/notifications",
+                                "/api/v1/notifications/**")
                         .authenticated()
 
                         .anyRequest().denyAll())

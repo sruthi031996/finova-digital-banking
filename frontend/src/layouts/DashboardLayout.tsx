@@ -1,3 +1,4 @@
+import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { Landmark, LayoutDashboard, Wallet, LogOut, ArrowLeftRight, FileText, UserRound } from 'lucide-react'
 import { Navigate, NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '@/features/auth/session'
@@ -19,6 +20,6 @@ export function DashboardLayout() {
       </nav>
       <div className="mt-auto space-y-3"><p className="break-all text-xs text-slate-300">{session.user.email}</p><Button variant="outline" className="w-full bg-white text-[#102b46]" onClick={() => void signOut()}><LogOut size={16}/> Sign out</Button><p className="text-xs text-slate-300">Educational simulation · No real funds</p></div>
     </aside>
-    <main className="min-w-0 p-5 md:p-10"><Outlet /></main>
+    <main className="min-w-0 p-5 md:p-10">{!staff && <NotificationBell session={session} />}<Outlet /></main>
   </div>
 }

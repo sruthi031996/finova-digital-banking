@@ -25,6 +25,7 @@ import com.finova.banking.security.repository.UserRepository;
 import com.finova.banking.security.service.CurrentUserService;
 
 import org.springframework.security.access.AccessDeniedException;
+import com.finova.banking.event.service.OutboxEventService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -71,6 +72,8 @@ public class TransactionServiceImpl
         private final CurrentUserService currentUserService;
 
         private final UserRepository userRepository;
+
+        private final OutboxEventService outboxEventService;
 
         // ==========================================
         // Deposit
@@ -139,6 +142,8 @@ public class TransactionServiceImpl
                 accountRepository.saveAndFlush(account);
 
                 TransactionEntry savedEntry = entryRepository.saveAndFlush(entry);
+
+                outboxEventService.recordCompletedTransaction(savedTransaction);
 
                 log.info(
                                 "Deposit completed. Transaction ID: {}",
@@ -218,6 +223,8 @@ public class TransactionServiceImpl
                 accountRepository.saveAndFlush(account);
 
                 TransactionEntry savedEntry = entryRepository.saveAndFlush(entry);
+
+                outboxEventService.recordCompletedTransaction(savedTransaction);
 
                 log.info(
                                 "Withdrawal completed. Transaction ID: {}",
@@ -336,6 +343,8 @@ public class TransactionServiceImpl
 
                 List<TransactionEntry> savedEntries = entryRepository.saveAllAndFlush(
                                 List.of(debitEntry, creditEntry));
+
+                outboxEventService.recordCompletedTransaction(savedTransaction);
 
                 log.info(
                                 "Transfer completed. Transaction ID: {}",

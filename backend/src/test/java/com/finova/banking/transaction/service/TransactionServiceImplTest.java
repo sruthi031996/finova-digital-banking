@@ -35,6 +35,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.finova.banking.event.service.OutboxEventService;
 import org.mockito.Mock;
 import org.mockito.InOrder;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -85,6 +86,9 @@ class TransactionServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private OutboxEventService outboxEventService;
 
     private User initiatingUser;
 
@@ -141,7 +145,8 @@ class TransactionServiceImplTest {
                 hasher,
                 idempotencyService,
                 currentUserService,
-                userRepository);
+                userRepository,
+                outboxEventService);
 
         customer = new Customer();
         customer.setId(CUSTOMER_ID);
@@ -228,6 +233,7 @@ class TransactionServiceImplTest {
 
         verify(accountRepository)
                 .saveAndFlush(sourceAccount);
+        verify(outboxEventService).recordCompletedTransaction(argThat(t -> TRANSACTION_ID.equals(t.getId())));
     }
 
     @Test
@@ -375,6 +381,7 @@ class TransactionServiceImplTest {
 
         assertThat(entry.balanceAfter())
                 .isEqualByComparingTo("800.00");
+        verify(outboxEventService).recordCompletedTransaction(argThat(t -> TRANSACTION_ID.equals(t.getId())));
     }
 
     @Test
@@ -409,6 +416,7 @@ class TransactionServiceImplTest {
                 .isEqualByComparingTo("1000.00");
 
         verifyNoInteractions(transactionRepository);
+        verifyNoInteractions(outboxEventService);
     }
 
     @Test
@@ -492,6 +500,7 @@ class TransactionServiceImplTest {
                 sourceAccount.getBalance().add(
                         destinationAccount.getBalance()))
                 .isEqualByComparingTo("1500.00");
+        verify(outboxEventService).recordCompletedTransaction(argThat(t -> TRANSACTION_ID.equals(t.getId())));
     }
 
     @Test
@@ -663,6 +672,7 @@ class TransactionServiceImplTest {
                 referenceGenerator);
         verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
         verify(accountRepository, never()).saveAndFlush(any(Account.class));
+        verifyNoInteractions(outboxEventService);
     }
 
     @Test
@@ -700,6 +710,7 @@ class TransactionServiceImplTest {
                 referenceGenerator);
         verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
         verify(accountRepository, never()).saveAndFlush(any(Account.class));
+        verifyNoInteractions(outboxEventService);
     }
 
     @Test
@@ -750,6 +761,7 @@ class TransactionServiceImplTest {
                 referenceGenerator);
         verify(accountRepository, never()).findByIdForUpdate(any(UUID.class));
         verify(accountRepository, never()).saveAndFlush(any(Account.class));
+        verifyNoInteractions(outboxEventService);
     }
 
     @Test
@@ -1119,6 +1131,7 @@ class TransactionServiceImplTest {
 
         verify(accountRepository)
                 .saveAndFlush(sourceAccount);
+        verifyNoInteractions(outboxEventService);
     }
 
     // ==========================================

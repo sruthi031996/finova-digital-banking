@@ -1,0 +1,52 @@
+[
+  {
+    "id": "AI-001",
+    "title": "Concurrent withdrawals with distinct idempotency keys cannot overdraw the account",
+    "endpoint": "withdraw",
+    "precondition": "Synthetic ACTIVE customer with an ACTIVE USD checking account funded to exactly 100.00 via a single deposit; authenticated customer token available.",
+    "action": "Fire two POST /transactions/withdraw requests in parallel for the same accountId, each with amount 60.00 and a different random Idempotency-Key. Then read the account balance.",
+    "expected": "Exactly one request returns 201 and the other is rejected with 400 (insufficient funds; status inferred from the existing spec's insufficient-funds assertion). Final balance is 40.00 and exactly one DEBIT entry exists for the account. Balance never goes negative. Hypothesis to verify: the user-row lock in requireInitiatingUser serializes both requests before the account lock is reached, so this may also pass under a lighter race; a variant using two different users on the same account is not possible with current ownership rules.",
+    "evidence": "backend/src/main/java/com/finova/banking/transaction/service/TransactionServiceImpl.java#withdraw (lockAccounts -> accountRepository.findByIdForUpdate, validateSufficientFunds), #requireInitiatingUser (userRepository.findByIdForUpdate); automation/tests/api/banking.spec.ts has no parallel-request test.",
+    "risk": "high"
+  },
+  {
+    "id": "AI-002",
+    "title": "Parallel replay of the same transfer with the same Idempotency-Key moves money once",
+    "endpoint": "transfer",
+    "precondition": "Synthetic ACTIVE customer owning ACTIVE USD checking (balance 100.00) and savings (balance 0.00) accounts; one fixed random Idempotency-Key.",
+    "action": "Send two identical POST /transactions/transfer requests concurrently (sourceAccountId=checking, destinationAccountId=savings, amount 25.00) using the same Idempotency-Key. Then read both balances.",
+    "expected": "Checking balance is 75.00 and savings balance is 25.00; only one transaction is created. Hypothesis to verify: both responses are 201 with the same transaction id, because requireInitiatingUser locks the user row before idempotencyService.findExistingTransaction runs, so the second request should observe the first's committed transaction. If the second request instead fails (e.g. unique-constraint conflict), record the actual status; TransactionIdempotencyService internals were outside the review scope.",
+    "evidence": "backend/src/main/java/com/finova/banking/transaction/service/TransactionServiceImpl.java#transfer (requireInitiatingUser, idempotencyService.findExistingTransaction, buildTransactionResponse); automation/tests/api/banking.spec.ts only covers sequential deposit replay.",
+    "risk": "high"
+  },
+  {
+    "id": "AI-003",
+    "title": "Withdrawal of exactly the full balance succeeds and one cent more is rejected",
+    "endpoint": "withdraw",
+    "precondition": "Synthetic ACTIVE customer with an ACTIVE USD checking account funded to exactly 50.00.",
+    "action": "POST /transactions/withdraw amount 50.01 with a fresh Idempotency-Key; then POST /transactions/withdraw amount 50.00 with another fresh key; then read the balance.",
+    "expected": "The 50.01 request is rejected with 400 (insufficient funds) and leaves the balance at 50.00. The 50.00 request returns 201 and the balance becomes 0.00, because validateSufficientFunds only rejects when balance.compareTo(amount) < 0 (equality is allowed). The DEBIT entry shows balanceBefore 50.00 and balanceAfter 0.00.",
+    "evidence": "backend/src/main/java/com/finova/banking/transaction/service/TransactionServiceImpl.java#validateSufficientFunds and #withdraw; automation/tests/api/banking.spec.ts only tests withdrawing 1 from a zero balance.",
+    "risk": "medium"
+  },
+  {
+    "id": "AI-004",
+    "title": "Transfer with identical source and destination account is rejected without a balance change",
+    "endpoint": "transfer",
+    "precondition": "Synthetic ACTIVE customer with an ACTIVE USD checking account funded to 100.00.",
+    "action": "POST /transactions/transfer with sourceAccountId and destinationAccountId both set to the checking account id, amount 10.00, fresh Idempotency-Key; then read the balance.",
+    "expected": "Request is rejected with the message 'Source and destination accounts must be different' and checking balance stays 100.00 with no new entries. Expected status 400 is a hypothesis based on the existing spec mapping other BusinessRuleException cases to 400; the exception handler was outside the review scope.",
+    "evidence": "backend/src/main/java/com/finova/banking/transaction/service/TransactionServiceImpl.java#transfer (sourceAccountId.equals(destinationAccountId) -> BusinessRuleException); automation/tests/api/banking.spec.ts has no negative transfer test.",
+    "risk": "medium"
+  },
+  {
+    "id": "AI-005",
+    "title": "Transfer to an account owned by a different customer is denied and no funds move",
+    "endpoint": "transfer",
+    "precondition": "Two synthetic ACTIVE customers A and B, each with an ACTIVE USD checking account; A's checking is funded to 100.00 and B's checking is 0.00. Requires a second-customer fixture.",
+    "action": "As customer A, POST /transactions/transfer with sourceAccountId=A.checking, destinationAccountId=B.checking, amount 10.00, fresh Idempotency-Key. Then read A's balance as A and B's balance as B.",
+    "expected": "Request is denied ('You do not have permission to access this account') because the service validates ownership of the destination as well as the source. A remains 100.00 and B remains 0.00. Expected status 403 is a hypothesis (AccessDeniedException mapping was outside the review scope); the response must not reveal B's account details.",
+    "evidence": "backend/src/main/java/com/finova/banking/transaction/service/TransactionServiceImpl.java#transfer (validateAccountOwnership on destinationAccountId) and #validateAccountOwnership (AccessDeniedException); automation/tests/api/banking.spec.ts only transfers between accounts of the same customer.",
+    "risk": "high"
+  }
+]

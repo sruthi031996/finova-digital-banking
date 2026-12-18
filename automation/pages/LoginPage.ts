@@ -1,0 +1,2 @@
+import {Page,expect} from '@playwright/test';
+export class LoginPage {constructor(private page:Page){} async login(email:string,password:string){await this.page.goto('/login');await this.page.getByLabel('Email address').fill(email);await this.page.getByLabel('Password',{exact:true}).fill(password);await this.page.getByRole('button',{name:'Sign in',exact:true}).click();} async expectDashboard(){await expect(this.page).toHaveURL(/\/dashboard$/);}}

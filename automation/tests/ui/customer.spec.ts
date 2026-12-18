@@ -1,0 +1,5 @@
+import {test,expect,balance} from '../../fixtures/banking';
+import {LoginPage} from '../../pages/LoginPage';
+test('customer login and logout',async({page,customer})=>{const login=new LoginPage(page);await login.login(customer.email,customer.password);await login.expectDashboard();await page.getByRole('button',{name:'Sign out'}).click();await expect(page).toHaveURL(/\/login$/);});
+test('customer deposits funds through UI',async({page,customer,request})=>{const login=new LoginPage(page);await login.login(customer.email,customer.password);await login.expectDashboard();await page.getByRole('link',{name:'Transactions',exact:true}).click();await page.getByLabel('Operation').selectOption('DEPOSIT');await page.locator('form').getByRole('combobox',{name:'Account',exact:true}).selectOption(customer.checking);await page.getByLabel('Amount (USD)').fill('25');await page.getByRole('button',{name:'Submit transaction'}).click();await expect.poll(()=>balance(request,customer)).toBe(25);});
+test('protected route redirects anonymous visitor',async({page})=>{await page.goto('/dashboard');await expect(page).toHaveURL(/\/login$/);});

@@ -1,0 +1,50 @@
+name: Finova integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Generate ephemeral credentials
+        run: |
+          for key in POSTGRES_PASSWORD JWT_SECRET FINOVA_BANKER_PASSWORD; do
+            value=$(openssl rand -hex 24)
+            if [ "$key" = JWT_SECRET ]; then value=$(openssl rand -base64 32); fi
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+          echo 'FINOVA_BANKER_EMAIL=ci-banker@example.test' >> "$GITHUB_ENV"
+      - name: Start stack
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.deploy.yml up -d --build
+          bash deployment/wait.sh
+          bash deployment/seed-ci.sh
+      - name: Pact
+        working-directory: contracts
+        run: npm ci && npm run consumer && npm run provider
+      - name: AI scenario validation
+        run: node ai-testing/validate.mjs
+      - name: Playwright
+        working-directory: automation
+        run: |
+          npm ci
+          npx playwright install --with-deps
+          npm run typecheck
+          FINOVA_DB_PASSWORD="$POSTGRES_PASSWORD" npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-reports
+          path: |
+            automation/playwright-report
+            automation/test-results
+      - name: Stop isolated CI stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.deploy.yml down -v

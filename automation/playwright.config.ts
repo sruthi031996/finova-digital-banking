@@ -1,0 +1,3 @@
+import 'dotenv/config';
+import { defineConfig, devices } from '@playwright/test';
+export default defineConfig({testDir:'./tests', fullyParallel:true, workers:2, retries:0, timeout:90000, expect:{timeout:10000}, reporter:[['list'],['html',{open:'never'}],['junit',{outputFile:'test-results/junit.xml'}]], use:{baseURL:process.env.FINOVA_UI_URL || 'http://localhost:5173',trace:'retain-on-failure',screenshot:'only-on-failure',video:'retain-on-failure'},projects:[{name:'api',testMatch:/\/(api|security)\/.*\.spec\.ts/},...(['chromium','firefox','webkit'] as const).map((name,i)=>({name,testMatch:/\/ui\/.*\.spec\.ts/,use:{...devices[['Desktop Chrome','Desktop Firefox','Desktop Safari'][i]]}}))]});

@@ -1,0 +1,30 @@
+services:
+  kafka-init:
+    image: apache/kafka:4.1.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic finova.transactions.v1 --partitions 3 --replication-factor 1"]
+  backend:
+    build: ./backend
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Required}
+      JWT_SECRET: ${JWT_SECRET:?Required}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/finova_db
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      FINOVA_KAFKA_ENABLED: "true"
+      CORS_ALLOWED_ORIGINS: http://localhost:5173
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+  frontend:
+    build: ./frontend
+    ports: ["127.0.0.1:5173:80"]
+    depends_on: [backend]

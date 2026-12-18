@@ -56,3 +56,26 @@ crash.log
 tmp/
 temp/
 *.swp
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+application-local.properties
+
+# Dependencies and build artifacts
+node_modules/
+target/
+dist/
+coverage/
+
+# Automation reports
+playwright-report/
+test-results/
+blob-report/
+*.log
+
+# macOS
+.DS_Store
