@@ -1,0 +1,95 @@
+{
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/finova-ecs-execution",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "family": "finova-backend",
+  "containerDefinitions": [
+    {
+      "name": "backend",
+      "image": "ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/finova-backend:IMAGE_TAG",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8080,
+          "protocol": "tcp"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/finova-backend",
+          "awslogs-region": "REGION",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "environment": [
+        {
+          "name": "SPRING_DATASOURCE_URL",
+          "value": "jdbc:postgresql://RDS_ENDPOINT:5432/finova_db?sslmode=verify-full&sslrootcert=/app/rds-ca.pem"
+        },
+        {
+          "name": "SPRING_DATASOURCE_USERNAME",
+          "value": "finova_user"
+        },
+        {
+          "name": "REDIS_HOST",
+          "value": "REDIS_ENDPOINT"
+        },
+        {
+          "name": "SPRING_DATA_REDIS_SSL_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "KAFKA_BOOTSTRAP_SERVERS",
+          "value": "MSK_SCRAM_BOOTSTRAP_SERVERS"
+        },
+        {
+          "name": "SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL",
+          "value": "SASL_SSL"
+        },
+        {
+          "name": "SPRING_KAFKA_PROPERTIES_SASL_MECHANISM",
+          "value": "SCRAM-SHA-512"
+        },
+        {
+          "name": "FINOVA_KAFKA_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "CORS_ALLOWED_ORIGINS",
+          "value": "https://PUBLIC_DOMAIN"
+        },
+        {
+          "name": "LOGGING_LEVEL_COM_FINOVA_BANKING",
+          "value": "INFO"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "POSTGRES_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:SECRET_NAME_SUFFIX:postgresPassword::"
+        },
+        {
+          "name": "JWT_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:SECRET_NAME_SUFFIX:jwtSecret::"
+        },
+        {
+          "name": "SPRING_DATA_REDIS_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:SECRET_NAME_SUFFIX:redisPassword::"
+        },
+        {
+          "name": "SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG",
+          "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:SECRET_NAME_SUFFIX:kafkaJaas::"
+        }
+      ]
+    }
+  ]
+}
